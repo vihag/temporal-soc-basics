@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SOC case desk · Temporal basics</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand"><span class="brand-mark">◆</span> SOC case desk <span class="muted">· Temporal basics</span></div>
+  <div class="top-actions">
+    <button class="ghost" onclick="openRecords()">SOAR tickets &amp; DB</button>
+    <a class="ghost" id="ui-link" target="_blank">Temporal UI ↗</a>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="panel" id="list-panel">
+    <h2>Cases</h2>
+    <table class="cases"><thead><tr><th>Case</th><th>Stage</th><th>Drafts</th><th>Review</th></tr></thead>
+      <tbody id="rows"></tbody></table>
+    <p class="muted" id="empty">No cases yet. Pick a scenario below.</p>
+  </section>
+
+  <section class="panel" id="detail-panel">
+    <div id="placeholder" class="placeholder">Select a case, or start a scenario below.</div>
+    <div id="detail" class="hidden">
+      <div class="card" id="head"></div>
+      <div id="inflight"></div>
+      <div class="card actions" id="actions">
+        <div class="row">
+          <button class="primary act" onclick="decide('APPROVE')">Approve</button>
+          <input id="reason" placeholder="Reason to reject">
+          <button class="danger act" onclick="decide('REJECT', val('reason'))">Reject</button>
+        </div>
+        <div class="row">
+          <input id="feedback" placeholder="Feedback for the LLM">
+          <button class="act" onclick="decide('REWRITE', val('feedback'))">Rewrite</button>
+        </div>
+        <div class="row chips">
+          <span class="chip" onclick="setv('feedback', this.textContent)">Make it executive-friendly</span>
+          <span class="chip" onclick="setv('feedback', this.textContent)">Add containment steps</span>
+        </div>
+        <div class="row">
+          <select id="window"><option>24h</option><option selected>72h</option><option>7d</option></select>
+          <button class="act" onclick="decide('WIDEN', val('window'))">Widen search</button>
+          <select id="lens">
+            <option value="T1078">T1078 Valid Accounts</option>
+            <option value="T1110" selected>T1110 Brute Force</option>
+            <option value="T1059.001">T1059.001 PowerShell</option>
+            <option value="T1021">T1021 Remote Services / RDP</option>
+            <option value="T1567">T1567 Exfiltration Over Web Service</option>
+          </select>
+          <button class="act" onclick="decide('LENS', val('lens'))">Apply MITRE lens</button>
+        </div>
+      </div>
+      <div class="card"><h3>Draft</h3><div id="draft-tabs" class="tabs"></div><div id="draft"></div></div>
+      <div class="card"><h3>Tool results</h3><div id="tools"></div></div>
+      <div class="card"><h3>Audit trail</h3><ol id="audit" class="audit"></ol></div>
+    </div>
+  </section>
+
+  <section class="panel bottom" id="scenarios">
+    <h2>Scenarios</h2>
+    <p class="muted">Pick a scenario and run it: a timeline explains each step.</p>
+    <div class="scenario-row">
+      <button class="scenario" onclick="openGuide('benign')"><b>Benign</b><span>auto-close, no human</span></button>
+      <button class="scenario" onclick="openGuide('critical')"><b>Critical</b><span>crash-safety, one ticket</span></button>
+      <button class="scenario" onclick="openGuide('interactive')"><b>Interactive</b><span>analyst steers the AI</span></button>
+      <button class="scenario" onclick="openGuide('escalation')"><b>Escalation test</b><span>45s review timer</span></button>
+    </div>
+  </section>
+
+  <section class="panel bottom ops">
+    <div>
+      <h2>Chaos</h2>
+      <div class="chaos" id="chaos"></div>
+    </div>
+    <div class="reset">
+      <h2>Reset</h2>
+      <button class="danger big" onclick="resetAll()">Reset everything</button>
+      <p class="muted small">Restart services, end all cases, clear tickets, DB and PDFs.</p>
+    </div>
+  </section>
+</main>
+
+<div class="modal hidden" id="modal" onclick="if (event.target === this) closeModal()">
+  <div class="modal-box"><button class="close" onclick="closeModal()">×</button><div id="modal-body"></div></div>
+</div>
+
+<script src="/static/guide.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

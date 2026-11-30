@@ -14,18 +14,25 @@ def load() -> dict:
     return json.loads(STORE.read_text()) if STORE.exists() else {}
 
 
+def save(tickets: dict) -> None:
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    STORE.write_text(json.dumps(tickets, indent=2))
+
+
 @app.post("/tickets")
 def create_ticket(body: dict):
     global lose_next_reply
     tickets = load()
     key = body["idempotency_key"]
-    if key not in tickets:
-        tickets[key] = {"ticket_id": f"SOAR-{len(tickets) + 1:04d}", **body}
-        STORE.parent.mkdir(parents=True, exist_ok=True)
-        STORE.write_text(json.dumps(tickets, indent=2))
-        if lose_next_reply:
-            lose_next_reply = False
-            raise HTTPException(502, "Ticket filed, but the reply was lost")
+    if key in tickets:  # seen this key before: same ticket, nothing new filed
+        tickets[key]["requests"] += 1
+        save(tickets)
+        return tickets[key]
+    tickets[key] = {"ticket_id": f"SOAR-{len(tickets) + 1:04d}", "requests": 1, **body}
+    save(tickets)
+    if lose_next_reply:
+        lose_next_reply = False
+        raise HTTPException(502, "Ticket filed, but the reply was lost")
     return tickets[key]
 
 

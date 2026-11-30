@@ -1,5 +1,7 @@
-"""SOC console: one HTML page + a tiny API over the Temporal client and the Docker socket."""
+"""SOC console: a static page + a tiny API over the Temporal client, the Docker socket,
+the mock SOAR and the app database. Demo tooling only: the workflow core doesn't need it."""
 
+import dataclasses
 import os
 import time
 from datetime import UTC, datetime, timedelta
@@ -7,6 +9,7 @@ from pathlib import Path
 
 import docker
 import httpx
+import psycopg
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,13 +19,23 @@ from models import TASK_QUEUE, CaseInput, UserDecision, UserDecisionSignal, work
 from workflow import CaseWorkflow
 
 app = FastAPI()
+STATIC = Path(__file__).with_name("static")
 REPORTS = Path("reports")
 REPORTS.mkdir(exist_ok=True)
 app.mount("/reports", StaticFiles(directory=REPORTS), name="reports")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
 PROJECT = os.getenv("COMPOSE_PROJECT", "soc-basics")
-CHAOS_TARGETS = ["mock-llm", "mock-splunk", "mock-soar", "worker"]
+SOAR_URL, SPLUNK_URL = os.getenv("SOAR_URL", ""), os.getenv("SPLUNK_URL", "")
+DB_URL = os.getenv("DB_URL", "")
+CHAOS_TARGETS = ["mock-llm", "mock-splunk", "mock-soar", "postgres", "worker"]
 # scenario -> (alert id prefix, review timeout in seconds)
-SCENARIOS = {"benign": ("fp", 120), "critical": ("crit", 900), "interactive": ("int", 180)}
+SCENARIOS = {
+    "benign": ("fp", 1800),
+    "critical": ("crit", 1800),
+    "interactive": ("int", 1800),
+    "escalation": ("esc", 45),
+}
+QUERY_TIMEOUT = timedelta(seconds=1)
 _client: Client | None = None
 since = "1970-01-01T00:00:00Z"  # "Reset everything" hides older cases from the list
 
@@ -41,7 +54,12 @@ def container(service: str):
 
 @app.get("/")
 def index():
-    return FileResponse(Path(__file__).with_name("index.html"))
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/meta")
+def meta():
+    return {"ui_port": os.getenv("UI_PORT", "8233")}
 
 
 @app.get("/api/cases")
@@ -49,26 +67,24 @@ async def cases():
     client, rows = await temporal(), []
     query = f'WorkflowType="CaseWorkflow" AND StartTime > "{since}"'
     async for wf in client.list_workflows(query, limit=15):
-        row = {
-            "id": wf.id,
-            "run": wf.status.name if wf.status else "",
-            "started": str(wf.start_time),
-        }
+        row = {"id": wf.id, "run": wf.status.name if wf.status else ""}
         try:  # live state from the workflow itself (needs a worker to answer)
-            handle = client.get_workflow_handle(wf.id)
-            case = await handle.query(CaseWorkflow.get_status, rpc_timeout=timedelta(seconds=1))
-            row.update(case.__dict__)
+            case = await client.get_workflow_handle(wf.id).query(
+                CaseWorkflow.get_status, rpc_timeout=QUERY_TIMEOUT
+            )
+            row |= {"status": case.status, "drafts": case.drafts, "deadline": case.review_deadline}
         except Exception:
-            row["status"] = "(no worker to answer query)"
+            row["status"] = "NO WORKER"
         rows.append(row)
     return rows
 
 
-@app.get("/api/cases/{wf_id}/pending")
-async def pending(wf_id: str):
-    """Activities in flight right now, with attempt number and last error: retries made visible."""
-    desc = await (await temporal()).get_workflow_handle(wf_id).describe()
-    return [
+@app.get("/api/cases/{wf_id}")
+async def case_detail(wf_id: str):
+    """Full case state (query) + activities in flight with attempt and last error."""
+    handle = (await temporal()).get_workflow_handle(wf_id)
+    desc = await handle.describe()
+    pending = [
         {
             "activity": p.activity_type.name,
             "attempt": p.attempt,
@@ -76,16 +92,20 @@ async def pending(wf_id: str):
         }
         for p in desc.raw_description.pending_activities
     ]
+    try:
+        case = dataclasses.asdict(
+            await handle.query(CaseWorkflow.get_status, rpc_timeout=QUERY_TIMEOUT)
+        )
+    except Exception:
+        case = {"status": "NO WORKER"}
+    return {"id": wf_id, "run": desc.status.name if desc.status else "", "pending": pending, **case}
 
 
 @app.post("/api/cases/{wf_id}/signal")
 async def signal(wf_id: str, body: dict):
-    data = UserDecisionSignal(UserDecision(body["decision"]), body.get("text", ""))
-    await (
-        (await temporal())
-        .get_workflow_handle(wf_id)
-        .signal(CaseWorkflow.user_decision_signal, data)
-    )
+    data = UserDecisionSignal(UserDecision(body["decision"]), body.get("text", ""), "analyst")
+    handle = (await temporal()).get_workflow_handle(wf_id)
+    await handle.signal(CaseWorkflow.user_decision_signal, data)
     return {"ok": True}
 
 
@@ -119,7 +139,45 @@ def chaos(service: str, action: str):
 
 @app.post("/api/chaos/soar-lose-reply")
 def soar_lose_reply():
-    return httpx.post(f"{os.getenv('SOAR_URL')}/chaos/lose-next-reply").json()
+    return httpx.post(f"{SOAR_URL}/chaos/lose-next-reply").json()
+
+
+@app.get("/api/records")
+def records():
+    """What the outside systems hold: SOAR tickets and the app database rows."""
+    out: dict = {"tickets": {}, "db": [], "errors": []}
+    try:
+        out["tickets"] = httpx.get(f"{SOAR_URL}/tickets", timeout=2).json()
+    except Exception as e:
+        out["errors"].append(f"SOAR: {e}")
+    try:
+        with psycopg.connect(DB_URL, connect_timeout=2) as db:
+            out["db"] = [
+                {
+                    "workflow_id": r[0],
+                    "status": r[1],
+                    "drafts": r[2],
+                    "ticket_id": r[3],
+                    "updated": str(r[4]),
+                }
+                for r in db.execute(
+                    "SELECT workflow_id, status, drafts, ticket_id, updated_at"
+                    " FROM cases ORDER BY updated_at DESC"
+                )
+            ]
+    except psycopg.errors.UndefinedTable:
+        pass  # no case saved yet (or just reset)
+    except Exception as e:
+        out["errors"].append(f"Postgres: {str(e)[:80]}")
+    return out
+
+
+def retry(fn) -> None:
+    for _ in range(40):  # the service may still be starting up
+        try:
+            return fn()
+        except Exception:
+            time.sleep(0.5)
 
 
 @app.post("/api/reset")
@@ -133,13 +191,14 @@ async def reset():
         'WorkflowType="CaseWorkflow" AND ExecutionStatus="Running"'
     ):
         await client.get_workflow_handle(wf.id).terminate("console reset")
-    for url in (os.getenv("SOAR_URL"), os.getenv("SPLUNK_URL")):
-        for _ in range(20):  # the service may still be starting up
-            try:
-                httpx.post(f"{url}/reset").raise_for_status()
-                break
-            except httpx.HTTPError:
-                time.sleep(0.5)
+    for url in (SOAR_URL, SPLUNK_URL):
+        retry(lambda url=url: httpx.post(f"{url}/reset").raise_for_status())
+
+    def clear_db():
+        with psycopg.connect(DB_URL, connect_timeout=2) as db:
+            db.execute("DROP TABLE IF EXISTS cases")
+
+    retry(clear_db)
     for pdf in REPORTS.glob("*.pdf"):
         pdf.unlink()
     since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

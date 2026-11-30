@@ -4,7 +4,7 @@ UserDecision, UserDecisionSignal, LLMCallInput and PDFGenerationInput mirror the
 models in Temporal's durable-AI tutorial (temporalio/edu-ai-workshop-foundations).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 TASK_QUEUE = "soc-basics"
@@ -44,7 +44,8 @@ class UserDecisionSignal:
     """What the analyst sends to the waiting workflow."""
 
     decision: UserDecision
-    additional_prompt: str = ""  # REWRITE: feedback, WIDEN: hours, LENS: MITRE ids, REJECT: reason
+    additional_prompt: str = ""  # REWRITE: feedback, WIDEN: 24h/72h/7d, LENS: T1110, REJECT: reason
+    analyst: str = "analyst"  # who decided, for the audit trail
 
 
 @dataclass
@@ -53,7 +54,15 @@ class ToolCall:
 
     tool: str  # "widen" | "lens"
     host: str
-    arg: str  # "72" (hours) or "T1078,T1110" (MITRE technique ids)
+    arg: str  # "72h" (time window) or "T1110" (MITRE technique id)
+
+
+@dataclass
+class ToolResult:
+    tool: str
+    arg: str
+    finding: str  # paragraph that goes into the next draft
+    rows: list[dict] = field(default_factory=list)  # raw results, shown in the console
 
 
 @dataclass
@@ -70,13 +79,14 @@ class PDFGenerationInput:
 @dataclass
 class CaseInput:
     alert_id: str
-    review_timeout_seconds: int = 120  # no analyst decision by then -> ESCALATED
+    review_timeout_seconds: int = 1800  # no analyst decision by then -> ESCALATED
 
 
 @dataclass
 class CaseStatus:
     alert_id: str
-    status: str  # NEW TRIAGED INVESTIGATING DRAFTING PENDING_REVIEW FILED REJECTED CLOSED ESCALATED
+    # NEW TRIAGED INVESTIGATING DRAFTING PENDING_REVIEW FILING FILED REJECTED CLOSED ESCALATED
+    status: str
     severity: str = ""
     findings: str = ""
     report: str = ""  # latest LLM draft
@@ -84,3 +94,7 @@ class CaseStatus:
     drafts: int = 0
     ticket_id: str = ""
     note: str = ""
+    review_deadline: str = ""  # ISO time the review timer fires, while PENDING_REVIEW
+    history: list[dict] = field(default_factory=list)  # every draft: {n, label, text}
+    audit: list[dict] = field(default_factory=list)  # {when, who, what}
+    tools: list[ToolResult] = field(default_factory=list)

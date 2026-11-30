@@ -4,4 +4,5 @@ httpx>=0.27
 fastapi>=0.110
 uvicorn>=0.29
 docker>=7.0
+psycopg[binary]>=3.1
 # Optional real-LLM mode (set LLM_MODEL and LLM_API_KEY on the worker): pip install litellm

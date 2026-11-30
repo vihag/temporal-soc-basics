@@ -7,6 +7,7 @@ x-app: &app
     SPLUNK_URL: http://mock-splunk:8000
     LLM_URL: http://mock-llm:8000
     SOAR_URL: http://mock-soar:8000
+    DB_URL: postgresql://soc:soc@postgres:5432/soc
 
 services:
   temporal:
@@ -28,6 +29,12 @@ services:
     <<: *app
     command: uvicorn console.app:app --host 0.0.0.0 --port 8080
     ports: ["${CONSOLE_PORT:-8080}:8080"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      SPLUNK_URL: http://mock-splunk:8000
+      SOAR_URL: http://mock-soar:8000
+      DB_URL: postgresql://soc:soc@postgres:5432/soc
+      UI_PORT: ${UI_PORT:-8233}  # for the "Event history" links
     volumes: [reports:/app/reports, /var/run/docker.sock:/var/run/docker.sock]
     depends_on: { temporal: { condition: service_healthy } }
 
@@ -38,12 +45,20 @@ services:
   mock-llm:
     <<: *app
     command: uvicorn services.mock_llm:app --host 0.0.0.0 --port 8000
+    environment: { LLM_DELAY_SECONDS: "4" }
 
   mock-soar:
     <<: *app
     command: uvicorn services.mock_soar:app --host 0.0.0.0 --port 8000
     volumes: [soar-data:/data]
 
+  # The SOC app's own database (system of record). Temporal keeps its own storage.
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: soc, POSTGRES_PASSWORD: soc, POSTGRES_DB: soc }
+    volumes: [pg-data:/var/lib/postgresql/data]
+
 volumes:
+  pg-data:
   reports:
   soar-data:

@@ -1,0 +1,8 @@
+/* Warm palette, matching the console. */
+:root {
+  --md-primary-fg-color: #725039;
+  --md-primary-fg-color--dark: #5a3f2d;
+  --md-accent-fg-color: #a64f43;
+  --md-default-bg-color: #fbf8f2;
+}
+.md-typeset img { border: 1px solid #e2d8c8; border-radius: 6px; }

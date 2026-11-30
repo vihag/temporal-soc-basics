@@ -1,0 +1,37 @@
+site_name: temporal-soc-basics
+site_url: https://vihag.github.io/temporal-soc-basics/
+repo_url: https://github.com/vihag/temporal-soc-basics
+repo_name: vihag/temporal-soc-basics
+
+theme:
+  name: material
+  palette:
+    primary: brown
+    accent: deep orange
+  features:
+    - navigation.sections
+    - content.code.copy
+
+nav:
+  - At a glance: index.md
+  - The workflow: workflow.md
+  - Activities: activities.md
+  - Signals, queries, timers: messages.md
+  - Scenarios: scenarios.md
+  - Run it: run.md
+
+extra_css:
+  - stylesheets/warm.css
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - attr_list
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
