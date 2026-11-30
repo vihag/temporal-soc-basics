@@ -4,3 +4,5 @@ __pycache__/
 .ruff_cache/
 soar_tickets.json
 *.log
+reports/
+.env
