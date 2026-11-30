@@ -8,9 +8,9 @@ workflow, and read its **Event History**. That history is what Temporal replays.
 
 ```bash
 python run_worker.py                     # terminal 2
-python cli.py start fp-1                 # terminal 3
-python cli.py result fp-1                # CLOSED, no human needed
-python cli.py start a-1                  # same code, a different decision
+python run_workflow.py start fp-1                 # terminal 3
+python run_workflow.py result fp-1                # CLOSED, no human needed
+python run_workflow.py start a-1                  # same code, a different decision
 ```
 
 Open `workflows.py`. There are no network calls, file reads or clocks in it: only
@@ -22,12 +22,12 @@ worker to **do** something.
 
 ```bash
 python run_worker.py                     # terminal 2
-python cli.py start a-2                  # terminal 3
-# wait ~5s until `python cli.py status a-2` says INVESTIGATING, then in terminal 2:
+python run_workflow.py start a-2                  # terminal 3
+# wait ~5s until `python run_workflow.py status a-2` says INVESTIGATING, then in terminal 2:
 #   Ctrl+C (or kill -9 the process)
 # wait 10 seconds. The case is still there in the UI, paused on ai_investigate.
 python run_worker.py                     # terminal 2 again
-python cli.py status a-2                 # PENDING_APPROVAL about 10s later
+python run_workflow.py status a-2                 # PENDING_APPROVAL about 10s later
 ```
 
 What to look for in the Event History:
@@ -47,7 +47,7 @@ the UI or `temporal workflow describe -w case-a-2` instead.
 `fetch_alert` fails its first 2 attempts on purpose (change with `FLAKY_FETCH_FAILURES=4`).
 
 ```bash
-python cli.py start a-3
+python run_workflow.py start a-3
 ```
 
 The worker log shows `Splunk timeout (attempt 1)`, `(attempt 2)`, then success. In the UI the
@@ -58,12 +58,12 @@ worker to see it give up after 5 attempts and fail the case.
 ## 4. Human in the loop: Update, validator, Query, timeout
 
 ```bash
-python cli.py start a-4
-python cli.py approve a-4                # too early -> "Refused: Case is INVESTIGATING ..."
-python cli.py status a-4                 # wait for PENDING_APPROVAL
-python cli.py reject a-4                 # no reason -> "Refused: A rejection needs a reason"
-python cli.py approve a-4 vihag          # "approved"
-python cli.py result a-4                 # FILED
+python run_workflow.py start a-4
+python run_workflow.py approve a-4                # too early -> "Refused: Case is INVESTIGATING ..."
+python run_workflow.py status a-4                 # wait for PENDING_APPROVAL
+python run_workflow.py reject a-4                 # no reason -> "Refused: A rejection needs a reason"
+python run_workflow.py approve a-4 vihag          # "approved"
+python run_workflow.py result a-4                 # FILED
 ```
 
 Refused updates never appear in the Event History: the validator stops them first.
@@ -71,8 +71,8 @@ Refused updates never appear in the Event History: the validator stops them firs
 Now let it time out (15 seconds instead of 2 minutes):
 
 ```bash
-APPROVAL_TIMEOUT_SECONDS=15 python cli.py start a-5
-python cli.py result a-5                 # ESCALATED after ~25s
+APPROVAL_TIMEOUT_SECONDS=15 python run_workflow.py start a-5
+python run_workflow.py result a-5                 # ESCALATED after ~25s
 ```
 
 The UI shows a `TimerStarted` and `TimerFired` pair. That timer lives on the server, so it
@@ -84,9 +84,9 @@ Restart the worker with a switch that files the ticket and then "loses" the repl
 
 ```bash
 SOAR_LOSE_REPLY=1 python run_worker.py   # terminal 2
-python cli.py start a-6
-python cli.py approve a-6 vihag          # once PENDING_APPROVAL
-python cli.py result a-6
+python run_workflow.py start a-6
+python run_workflow.py approve a-6 vihag          # once PENDING_APPROVAL
+python run_workflow.py result a-6
 cat soar_tickets.json                    # still ONE ticket for case-a-6-soar
 ```
 
@@ -95,5 +95,5 @@ log shows `Duplicate submit for case-a-6-soar, reusing ticket`. Temporal runs ac
 least once**; the key `case-a-6-soar` (built from the workflow id) makes the effect **exactly
 once**.
 
-One case per alert works the same way: `python cli.py start a-6` again is refused with
+One case per alert works the same way: `python run_workflow.py start a-6` again is refused with
 "Workflow execution already started", because the workflow id `case-a-6` is reused.

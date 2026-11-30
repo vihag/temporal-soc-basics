@@ -20,10 +20,10 @@ pip install -r requirements.txt
 python run_worker.py
 
 # Terminal 3: be the analyst (run `source env/bin/activate` first)
-python cli.py start a-101         # starts workflow "case-a-101"
-python cli.py status a-101        # PENDING_APPROVAL after ~15s
-python cli.py approve a-101 vihag # files the SOAR ticket
-python cli.py result a-101        # FILED, ticket SOAR-0001
+python run_workflow.py start a-101         # starts workflow "case-a-101"
+python run_workflow.py status a-101        # PENDING_APPROVAL after ~15s
+python run_workflow.py approve a-101 vihag # files the SOAR ticket
+python run_workflow.py result a-101        # FILED, ticket SOAR-0001
 ```
 
 Use an alert id starting with `fp-` (for example `fp-7`) to see a false positive close itself.
@@ -36,7 +36,7 @@ Use an alert id starting with `fp-` (for example `fp-7`) to see a false positive
 | `activities.py` | The steps that **do** things (fake Splunk, fake AI, fake SOAR) |
 | `workflows.py` | `CaseWorkflow`: the steps that **decide** what happens, in order |
 | `run_worker.py` | The process that runs the code above |
-| `cli.py` | The analyst's commands: start, status, approve, reject, result |
+| `run_workflow.py` | The analyst's commands: start, status, approve, reject, result |
 | `tests/` | Tests on Temporal's time-skipping test server |
 
 ## The five basics, and where each one lives
@@ -47,7 +47,7 @@ Use an alert id starting with `fp-` (for example `fp-7`) to see a false positive
 | 2. Durability | `workflows.py:45-50` (`heartbeat_timeout`), `activities.py:43` (`heartbeat`) | Every finished step is saved in the event history. Kill the worker and the restarted one replays history, skips completed activities and only retries the interrupted one. |
 | 3. Retries | `workflows.py:18` (`RetryPolicy`), `activities.py:23` (flaky Splunk) | Failed activities are retried with backoff by the server. There are no retry loops in our code. |
 | 4. Human in the loop | `workflows.py:56-62` (`wait_condition` + timeout), `:80` (`decide` Update), `:86` (validator), `:96` (`get_status` Query) | The workflow can wait minutes or months for a person at no cost. The Update returns an answer to the caller, the validator refuses bad input before it touches history, and the durable timer escalates if nobody answers. |
-| 5. Idempotency | `workflows.py:71` (key from workflow id), `activities.py:60` (SOAR dedupe), `cli.py:36` (`REJECT_DUPLICATE`) | Temporal gives at-least-once activity execution. A stable key makes the outside effect exactly-once. One workflow id per alert means one case per alert. |
+| 5. Idempotency | `workflows.py:71` (key from workflow id), `activities.py:60` (SOAR dedupe), `run_workflow.py:36` (`REJECT_DUPLICATE`) | Temporal gives at-least-once activity execution. A stable key makes the outside effect exactly-once. One workflow id per alert means one case per alert. |
 
 ## Case states
 

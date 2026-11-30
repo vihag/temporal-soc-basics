@@ -1,10 +1,10 @@
 """Tiny analyst CLI.
 
-python cli.py start   <alert_id>          start a case (use fp-... for a false positive)
-python cli.py status  <alert_id>          query the live case state
-python cli.py approve <alert_id> [name]   approve and file a SOAR ticket
-python cli.py reject  <alert_id> <reason> reject the case
-python cli.py result  <alert_id>          wait for the case to finish and print it
+python run_workflow.py start   <alert_id>          start a case (use fp-... for a false positive)
+python run_workflow.py status  <alert_id>          query the live case state
+python run_workflow.py approve <alert_id> [name]   approve and file a SOAR ticket
+python run_workflow.py reject  <alert_id> <reason> reject the case
+python run_workflow.py result  <alert_id>          wait for the case to finish and print it
 """
 
 import asyncio
