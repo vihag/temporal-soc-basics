@@ -1,92 +1,91 @@
 # temporal-soc-basics
 
-A security alert becomes a **case**. Temporal runs it step by step:
+A security alert becomes a **case**, and Temporal runs it step by step:
 
-1. fetch the alert (a flaky fake Splunk, so you can see retries)
-2. AI triage (false positives starting with `fp-` close themselves)
-3. a slow investigation (kill the worker here to see durability)
-4. an LLM drafts an incident report, and a PDF of it is written to `reports/`
-5. the workflow **waits for the analyst's Signal**: approve, reject, or one of three "try again" actions
-6. on approve, exactly one ticket is filed in a fake SOAR system
+1. Fetch the alert from Splunk, which is flaky on purpose so you can watch retries.
+2. Triage it with the AI. Alerts whose id starts with `fp-` are false positives and close themselves.
+3. Run a slow "agentic" investigation made of many small Splunk searches.
+4. The LLM drafts an incident report and a PDF of it is written.
+5. The workflow **waits for the analyst's Signal**: approve, reject, rewrite, widen or lens.
+6. On approve, exactly one ticket is filed in SOAR.
 
-The layout, Signal and review loop copy Temporal's durable-AI tutorial
+The workflow core (`models.py`, `workflow.py`, `activities.py`, `worker.py`, `starter.py`) copies
+the layout and the Signal review loop of Temporal's durable-AI tutorial
 ([Part 2: human in the loop](https://learn.temporal.io/tutorials/ai/building-durable-ai-applications/human-in-the-loop/),
 code in [temporalio/edu-ai-workshop-foundations](https://github.com/temporalio/edu-ai-workshop-foundations/tree/main/demos/module_one_03_human_in_the_loop)).
-That tutorial's research report becomes our incident report.
+Everything else is a separate service: fake Splunk, LLM and SOAR containers, and a console to drive the demo.
+Activities reach them over HTTP, so an outage is a real network failure.
 
-No paid calls by default: the LLM, Splunk, MITRE hunt and SOAR are small fakes in `activities.py`.
+## Architecture
+
+```mermaid
+flowchart LR
+  console["console :8080<br/>HTML page + FastAPI"] -- start / signal / query --> temporal["Temporal dev server<br/>:7233, UI :8233"]
+  console -- stop / start containers --> docker[(docker socket)]
+  temporal -- tasks --> worker["worker<br/>CaseWorkflow + activities"]
+  worker -- HTTP --> splunk["mock-splunk"]
+  worker -- HTTP --> llm["mock-llm"]
+  worker -- HTTP --> soar["mock-soar<br/>dedupes on key"]
+  worker -- PDFs --> reports[(reports volume)]
+  console -- serves PDFs --> reports
+```
 
 ## Quickstart
 
-Three terminals, Python 3.11+ and the [Temporal CLI](https://docs.temporal.io/cli).
-
 ```bash
-# Terminal 1: local Temporal server, web UI at http://localhost:8233
-temporal server start-dev
-
-# Terminal 2: install and run the worker
-python3 -m venv env && source env/bin/activate
-pip install -r requirements.txt
-python worker.py
-
-# Terminal 3: be the analyst (run `source env/bin/activate` first)
-python starter.py
+docker compose up --build
 ```
 
-`starter.py` asks for an alert id (press Enter for `a-101`), then gives you a prompt:
+Then open the console at http://localhost:8080 and the Temporal UI at http://localhost:8233.
 
-| You type | What happens |
-|---|---|
-| `query` | Shows the case status, draft number, PDF path and the latest report |
-| `approve` | Files the SOAR ticket and finishes |
-| `reject` | Asks for a reason, closes the case |
-| `rewrite` | Asks for feedback; the LLM redrafts the report with it |
-| `widen` | Asks for hours (e.g. `72`); a fake wider Splunk search adds a finding, then a redraft |
-| `lens` | Asks for MITRE ids (e.g. `T1078,T1110`); a fake MITRE hunt adds a finding, then a redraft |
+If a port is busy (for example a leftover `temporal server start-dev` on 7233), pick other
+host ports: `TEMPORAL_PORT=17233 UI_PORT=18233 CONSOLE_PORT=18080 docker compose up --build`.
+The console's "Event history" link assumes the UI is on 8233.
 
-After 4 drafts without approval, the case escalates. With no decision for 2 minutes
-(`REVIEW_TIMEOUT_SECONDS`), it escalates too.
+To use a real LLM instead of mock-llm (this costs money), add `litellm` to `requirements.txt`
+and set `LLM_MODEL` and `LLM_API_KEY` on the worker. Never commit keys.
 
-Real LLM (optional, costs money): `pip install litellm`, then set `LLM_MODEL` (for example
-`openai/gpt-4o-mini`) and `LLM_API_KEY` in the worker's terminal. Never commit keys.
+The plain CLI from the tutorial still works: `TEMPORAL_ADDRESS=localhost:7233 python starter.py`.
 
-## Files (same names as the tutorial)
+## The console
 
-| File | What it is |
-|---|---|
-| `models.py` | Data shapes: `UserDecision`, `UserDecisionSignal`, `LLMCallInput`, `PDFGenerationInput`, the case |
-| `activities.py` | Steps that **do** things: Splunk, triage, investigate, tools, `llm_call`, `create_pdf`, SOAR |
-| `workflow.py` | `CaseWorkflow`: the steps that **decide**, and the review loop |
-| `worker.py` | The process that runs the code above |
-| `starter.py` | Starts a case and sends the analyst's Signals |
-| `tests/` | Tests on Temporal's time-skipping test server |
+The top 75% is the case list. Pick a case to see its stage, the activity in flight with its
+attempt number and last error, the current draft, a PDF link, and the buttons Approve, Reject,
+Rewrite, Widen and Lens. Each button sends the same `UserDecisionSignal`.
 
-## What each part shows
+The bottom 25% has two halves:
 
-| Basic | Where (file:line) | What Temporal guarantees |
+- **Scenarios** (left): Benign, Critical and Interactive, each with a hint of which chaos button to press.
+- **Chaos** (right): stop or start the LLM, Splunk and SOAR, make SOAR lose its next reply, kill or start
+  the worker, and "Reset everything".
+
+## Services
+
+| Service | Port (host) | What it is |
 |---|---|---|
-| 1. Workflows decide, activities do | `workflow.py` vs `activities.py` | The workflow only orders steps and keeps state. All I/O is in activities, so the workflow can be safely replayed from its history. |
-| 2. Durability | `workflow.py:76` (`heartbeat_timeout`), `activities.py:49` (`heartbeat`) | Every finished step is saved in the event history. Kill the worker and the restarted one replays history, skips finished activities and only retries the interrupted one. |
-| 3. Retries | `workflow.py:36` (`RetryPolicy`), `activities.py:29` (flaky Splunk) | Failed activities are retried with backoff by the server. There are no retry loops in our code. |
-| 4. Human in the loop | `workflow.py:48` (Signal), `:53` (Query), `:100-105` (`wait_condition` + timeout) | The analyst's decision is saved in history the moment it arrives. The workflow can wait minutes or months at no cost, and the durable timer escalates if nobody answers. |
-| 5. Idempotency | `workflow.py:125` (key from workflow id), `activities.py:111` (SOAR dedupe), `starter.py:36` (`USE_EXISTING`) | Temporal runs activities at least once. A stable key makes the outside effect exactly once. One workflow id per alert means re-running the starter reconnects to the same case. |
-| LLM review loop | `workflow.py:84-122`, `activities.py:55` (tools), `:69` (`llm_call`), `:91` (`create_pdf`) | Each LLM draft and PDF is a recorded activity result, so a crash or a long wait never re-pays for finished LLM work. Feedback loops are plain `while` code, capped at `MAX_DRAFTS`. |
+| temporal | 7233, UI 8233 | `temporal server start-dev` (in-memory, wiped on restart) |
+| worker | none | runs `worker.py` |
+| console | 8080 | `console/app.py` + `console/index.html` |
+| mock-splunk | internal 8000 | alerts (first fetch of each alert fails), searches, widen/lens tools |
+| mock-llm | internal 8000 | deterministic triage and drafts that include the analyst's feedback |
+| mock-soar | internal 8000 | ticket store keyed by idempotency key, on a volume |
 
-## Tests
+## Where each guarantee lives
 
-```bash
-pip install -r requirements-dev.txt
-pytest -q   # approve (with a retried SOAR call), rewrite+widen+lens, round cap, timeout, false positive
-ruff check .
-```
+| Guarantee | Where (file:line) | What Temporal does | Show it with |
+|---|---|---|---|
+| Workflows decide, activities do | `workflow.py` vs `activities.py` | The workflow only orders steps and keeps state; all I/O is in activities, so history can be replayed | Benign closes itself |
+| Durability | `workflow.py:76` heartbeat timeout, `activities.py:49-51` heartbeat checkpoint | Finished steps are in history and never re-run; a dead worker is noticed within 5s, and the investigation resumes from its last checkpoint | Critical + kill worker |
+| Retries | `workflow.py:36` `RetryPolicy` (backoff up to every 10s, no attempt limit) | The server retries failed activities until the service is back; there are no retry loops in our code | Stop LLM or Splunk, then start it |
+| Human in the loop | `workflow.py:48` Signal, `:53` Query, `:84-114` loop + `wait_condition` timeout + `MAX_DRAFTS` | The decision is saved in history; waiting is free; a durable server-side timer escalates | Interactive (3-minute review timeout) |
+| Idempotency | `workflow.py:125` key from workflow id, `services/mock_soar.py:22` dedupe | Activities run at least once; the stable key makes the ticket exactly once | Critical + "lose next reply" or stop SOAR |
 
 ## What I'd add next
 
-- **Signals vs Updates**: we use a Signal to match the tutorial. It is fire-and-forget: the
-  starter can't tell if an approve came too early or had a typo. An **Update** returns an answer
-  and has a validator that can refuse bad input before it reaches history.
+- **Signals vs Updates**: we use a Signal to match the tutorial. It is fire-and-forget, so a
+  typo or an early click gets no answer. An **Update** returns a result and has a validator
+  that can refuse bad input before it reaches history.
 - **Schedules**: a shift report every 8 hours, run by Temporal instead of cron.
 - **Versioning**: `workflow.patched()` to change the case flow while old cases are still running.
 - **Child workflows**: one intake workflow that starts a child per alert.
 - **Payload codec**: encrypt alert data before it reaches the Temporal server.
-- **Real tools**: swap the fake Splunk/MITRE/LLM activities for real ones, with an LLM rate limit.

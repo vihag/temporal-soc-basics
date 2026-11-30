@@ -1,15 +1,14 @@
-"""Activities DO things: call Splunk, call an LLM, write a PDF, file a SOAR ticket.
+"""Activities DO things: they call the outside world (here: mock services over HTTP).
 
-Anything slow, flaky or touching the outside world lives here, never in the workflow.
-Temporal retries these for us; we write zero retry loops.
-By default everything is fake and free. Set LLM_MODEL + LLM_API_KEY for a real LLM.
+Anything slow, flaky or touching the network lives here, never in the workflow.
+If a service is down the call fails, and Temporal retries it for us.
 """
 
 import asyncio
-import json
 import os
 from pathlib import Path
 
+import httpx
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
@@ -17,74 +16,64 @@ from temporalio import activity
 
 from models import Alert, LLMCallInput, PDFGenerationInput, ToolCall, Triage
 
-LLM_MODEL = os.getenv("LLM_MODEL", "")  # e.g. "openai/gpt-4o-mini"; empty = fake LLM
+SPLUNK_URL = os.getenv("SPLUNK_URL", "http://localhost:8001")
+LLM_URL = os.getenv("LLM_URL", "http://localhost:8002")
+SOAR_URL = os.getenv("SOAR_URL", "http://localhost:8003")
+LLM_MODEL = os.getenv("LLM_MODEL", "")  # set (with LLM_API_KEY) to use a real LLM via LiteLLM
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+INVESTIGATE_STEPS = int(os.getenv("INVESTIGATE_STEPS", "15"))  # one Splunk search per second
+
+
+async def call(method: str, url: str, **kwargs) -> dict:
+    """One HTTP call. Any error (service down, 500) raises, so Temporal retries."""
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.request(method, url, **kwargs)
+        response.raise_for_status()
+        return response.json()
 
 
 @activity.defn
 async def fetch_alert(alert_id: str) -> Alert:
-    """Pretend to read the alert from Splunk. The first N attempts time out."""
-    failures = int(os.environ.get("FLAKY_FETCH_FAILURES", "2"))
-    attempt = activity.info().attempt  # 1, 2, 3... Temporal counts for us
-    if attempt <= failures:
-        activity.logger.warning(f"Splunk timeout (attempt {attempt})")
-        raise RuntimeError(f"Splunk timed out on attempt {attempt}")
-    rule = "benign-admin-login" if alert_id.startswith("fp-") else "suspicious-powershell"
-    return Alert(alert_id=alert_id, rule=rule, host=f"host-{alert_id[-3:]}")
+    return Alert(**await call("GET", f"{SPLUNK_URL}/alerts/{alert_id}"))
 
 
 @activity.defn
 async def ai_triage(alert: Alert) -> Triage:
-    """Fake 'AI' triage: a fixed rule instead of a model."""
-    if alert.rule.startswith("benign"):
-        return Triage("low", f"{alert.rule} on {alert.host}: known admin activity")
-    return Triage("high", f"{alert.rule} on {alert.host}: possible intrusion")
+    return Triage(**await call("POST", f"{LLM_URL}/triage", json=alert.__dict__))
 
 
 @activity.defn
 async def ai_investigate(alert: Alert) -> str:
-    """Fake slow investigation. Kill the worker while this runs to test durability."""
-    seconds = int(os.environ.get("INVESTIGATE_SECONDS", "10"))
-    for i in range(seconds):
-        activity.heartbeat(i)  # "still alive"; if heartbeats stop, Temporal retries elsewhere
+    """Slow 'agentic' investigation: many small Splunk searches. Kill the worker mid-way!"""
+    # On a retry, pick up from the last heartbeat checkpoint instead of starting over.
+    start, hits = activity.info().heartbeat_details or (0, [])
+    for step in range(start, INVESTIGATE_STEPS):
+        activity.heartbeat(step, hits)  # "still alive" + checkpoint; silence = worker is dead
+        result = await call("POST", f"{SPLUNK_URL}/search", json={"host": alert.host, "step": step})
+        hits += result["hits"]
         await asyncio.sleep(1)
-    return f"{alert.host}: encoded PowerShell spawned by Office macro, 1 outbound C2 IP"
-
-
-# Mocked investigation tools. Deterministic, so the extra finding is easy to spot in the PDF.
-TOOLS = {
-    "widen": lambda host, hours: f"{hours}h Splunk search on {host}: same C2 IP seen 3 days ago",
-    "lens": lambda host, ids: f"MITRE {ids} hunt on {host}: 14 failed logins then 1 success",
-}
+    return " ".join(hits)
 
 
 @activity.defn
-async def run_tool(call: ToolCall) -> str:
-    """Run one investigation tool (fake Splunk / MITRE hunt) and return a new finding."""
-    activity.logger.info(f"Tool {call.tool} {call.arg} on {call.host}")
-    return TOOLS[call.tool](call.host, call.arg)
+async def run_tool(tool: ToolCall) -> str:
+    """WIDEN / LENS: one extra Splunk search with a wider window or other MITRE techniques."""
+    return (await call("POST", f"{SPLUNK_URL}/tools/{tool.tool}", json=tool.__dict__))["finding"]
 
 
 @activity.defn
-def llm_call(input: LLMCallInput) -> str:
-    """Draft the incident report. Same shape as the tutorial's llm_call (LiteLLM)."""
+async def llm_call(input: LLMCallInput) -> str:
+    """Draft the incident report. Same shape as the tutorial's llm_call."""
     if LLM_MODEL:  # real mode: pip install litellm
-        from litellm import completion
+        from litellm import acompletion
 
-        response = completion(
+        response = await acompletion(
             model=LLM_MODEL,
             api_key=LLM_API_KEY,
             messages=[{"content": input.prompt, "role": "user"}],
         )
         return response["choices"][0]["message"]["content"]
-    # Fake mode: a fixed template that echoes the facts and any analyst feedback.
-    facts, _, feedback = input.prompt.partition("Additional instructions:")
-    report = "Incident report\n\n" + facts.split("FACTS:")[-1].strip()
-    report += "\n\nRecommended action: isolate the host and block the C2 IP."
-    if feedback:
-        notes = " ".join(feedback.replace("Additional instructions:", ";").split())
-        report += "\n\nAnalyst feedback addressed: " + notes
-    return report
+    return (await call("POST", f"{LLM_URL}/draft", json={"prompt": input.prompt}))["text"]
 
 
 @activity.defn
@@ -100,24 +89,11 @@ def create_pdf(input: PDFGenerationInput) -> str:
     return input.filename
 
 
-# ---- A tiny fake SOAR: a JSON file of tickets keyed by idempotency key ----
-
-
 @activity.defn
 async def submit_to_soar(idempotency_key: str, summary: str, pdf: str) -> str:
-    """File a ticket. Safe to retry: the same key always returns the same ticket."""
-    path = Path(os.environ.get("SOAR_FILE", "soar_tickets.json"))
-    tickets = json.loads(path.read_text()) if path.exists() else {}
-    if idempotency_key in tickets:  # the SOAR-side dedupe a real API would do
-        activity.logger.info(f"Duplicate submit for {idempotency_key}, reusing ticket")
-        return tickets[idempotency_key]["ticket_id"]
-    ticket_id = f"SOAR-{len(tickets) + 1:04d}"
-    tickets[idempotency_key] = {"ticket_id": ticket_id, "summary": summary, "pdf": pdf}
-    path.write_text(json.dumps(tickets, indent=2))
-    # Demo switch: ticket filed, but the reply is "lost", so Temporal retries.
-    if os.environ.get("SOAR_LOSE_REPLY") == "1" and activity.info().attempt == 1:
-        raise RuntimeError("Network dropped after the ticket was filed")
-    return ticket_id
+    """File a ticket. The SOAR dedupes on the key, so a retry never files twice."""
+    body = {"idempotency_key": idempotency_key, "summary": summary, "pdf": pdf}
+    return (await call("POST", f"{SOAR_URL}/tickets", json=body))["ticket_id"]
 
 
 ACTIVITIES = [

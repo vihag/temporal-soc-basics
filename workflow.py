@@ -32,9 +32,9 @@ with workflow.unsafe.imports_passed_through():
         UserDecisionSignal,
     )
 
-# Retries are configuration, not code: wait 1s, then 2s, 4s... give up after 5 tries.
-RETRY = RetryPolicy(initial_interval=timedelta(seconds=1), maximum_attempts=5)
-QUICK = {"start_to_close_timeout": timedelta(seconds=30), "retry_policy": RETRY}
+# Retries are configuration, not code: wait 1s, 2s, 4s... then every 10s until the service is back.
+RETRY = RetryPolicy(initial_interval=timedelta(seconds=1), maximum_interval=timedelta(seconds=10))
+QUICK = {"start_to_close_timeout": timedelta(seconds=15), "retry_policy": RETRY}
 
 
 @workflow.defn
@@ -73,7 +73,7 @@ class CaseWorkflow:
             ai_investigate,
             alert,
             start_to_close_timeout=timedelta(minutes=2),
-            heartbeat_timeout=timedelta(seconds=3),
+            heartbeat_timeout=timedelta(seconds=5),
             retry_policy=RETRY,
         )
         facts = [triage.summary, self.case.findings]

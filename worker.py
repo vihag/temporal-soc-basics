@@ -7,6 +7,7 @@ and in-flight cases carry on.
 import asyncio
 import concurrent.futures
 import logging
+import os
 
 from temporalio.client import Client
 from temporalio.worker import Worker
@@ -18,7 +19,8 @@ from workflow import CaseWorkflow
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    client = await Client.connect("localhost:7233")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # quiet per-request logs
+    client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
     # llm_call and create_pdf are plain (non-async) functions, so they run on threads.
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as activity_executor:
         worker = Worker(

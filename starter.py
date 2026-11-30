@@ -20,7 +20,7 @@ CHOICES = {
 
 
 async def main() -> None:
-    client = await Client.connect("localhost:7233")
+    client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
 
     print("Welcome to the SOC case desk!")
     alert_id = input("Enter an alert id (fp-... = false positive), or an existing one: ").strip()
