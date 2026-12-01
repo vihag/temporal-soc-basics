@@ -21,220 +21,121 @@ Without Temporal you would build:
 
 - A jobs table with a status column.
 - A retry loop around every call to another service.
-- Code that finds half-done jobs after a crash and resumes them.
+- Code that resumes half-done jobs after a crash.
 
 Steps:
 
-1. **Start the case.**
-    - Click
-        - Click the Benign card.
-    - You'll see (console)
-        - A new case appears in the list.
-        - Its stage is NEW.
-    - In Temporal UI look for
-        - Workflow Execution Started.
-        - Upsert Workflow Search Attributes. CaseStatus is set to NEW.
-    - Temporal construct: Workflow and search attribute
-2. **Watch the first Splunk fetch fail and retry.**
-    - Click
-        - Nothing. Just watch.
-    - You'll see (console)
-        - The stage stays at NEW for about 2 seconds.
-        - Then the case moves on by itself.
-    - In Temporal UI look for
-        - Activity Task Started for fetch_alert shows Attempt 2.
-        - Its Last Failure field shows the 503 error from Splunk.
-    - Temporal construct: Activity and retry policy
-3. **Watch triage close the case.**
-    - Click
-        - Nothing. Just watch.
-    - You'll see (console)
-        - The stage changes to TRIAGED.
-        - Severity is low.
-        - The stage then changes to CLOSED.
-    - In Temporal UI look for
-        - Activity Task Completed for ai_triage. The result says severity low.
-        - There are no events for ai_investigate or llm_call. They never ran.
-        - Workflow Execution Completed.
-    - Temporal construct: Workflow (the decision is plain code)
-4. **Optional: run it again with Postgres down.**
-    - Click
-        - Click Postgres STOP.
-        - Click the Benign card.
-        - Wait about 10 seconds.
-        - Click Postgres START.
-    - You'll see (console)
-        - The stage says CLOSED straight away.
-        - The In flight line shows save_case retrying.
-        - After START the In flight line disappears.
-        - Click SOAR tickets & DB. The case has one row in the database.
-    - In Temporal UI look for
-        - Activity Task Started for save_case shows an Attempt above 1.
-        - Workflow Execution Completed comes only after that.
-    - Temporal construct: Retry policy and an idempotent upsert
+1. **Click the Benign card.**
+    - See: A new case appears with stage NEW.
+    - Temporal UI: Workflow Execution Started.
+    - Feature: Workflow
+2. **Watch:** The first Splunk fetch fails and is retried after 2 seconds.
+    - See: The stage stays at NEW for about 2 seconds.
+    - Temporal UI: fetch_alert Activity Task Started shows Attempt 2.
+    - Temporal UI: Its Last Failure shows a 503 from Splunk.
+    - Feature: Retry policy
+3. **Watch:** Triage says low and the case closes itself.
+    - See: The stage changes to TRIAGED and then CLOSED.
+    - Temporal UI: ai_triage Activity Task Completed with severity low.
+    - Temporal UI: No ai_investigate or llm_call events.
+    - Temporal UI: Workflow Execution Completed.
+    - Feature: Workflow (the decision is plain code)
+
+### Optional: Postgres outage
+
+1. **Click Postgres STOP and then the Benign card.**
+    - See: The stage says CLOSED.
+    - See: In flight shows save_case retrying.
+    - Temporal UI: No Workflow Execution Completed yet.
+    - Feature: Retry policy
+2. **Click Postgres START.**
+    - See: The In flight line disappears.
+    - See: SOAR tickets & DB shows one row for the case.
+    - Temporal UI: save_case Activity Task Started shows an Attempt above 1.
+    - Temporal UI: Workflow Execution Completed.
+    - Feature: Idempotent upsert
 
 ## Critical: crash, outage, lost reply and rollback
 
-Three runs of the same case type. Each one breaks something different.
+Three runs of the same case type. Each run breaks something different.
 
 Without Temporal you would build:
 
-- Lease columns and a reaper process to find jobs whose worker died.
+- Lease columns and a reaper to find jobs whose worker died.
 - Storage for checkpoints.
 - A table to stop duplicate tickets.
-- Bookkeeping to undo containment by hand when filing fails.
+- Bookkeeping to undo containment by hand.
 
 ### Run 1: the worker crashes, then SOAR goes down
 
-Steps:
-
-1. **Start the case.**
-    - Click
-        - Click the Critical card.
-    - You'll see (console)
-        - The stage goes from NEW to TRIAGED.
-        - Severity is high.
-        - The stage then changes to INVESTIGATING.
-    - In Temporal UI look for
-        - Upsert Workflow Search Attributes. Severity is set to high.
-    - Temporal construct: Workflow and search attribute
-2. **Stop the worker during the investigation.**
-    - Click
-        - Wait until the stage has shown INVESTIGATING for about 5 seconds.
-        - Click Worker STOP.
-    - You'll see (console)
-        - The case list shows "no worker" next to the stage.
-        - The stage still shows. It comes from the CaseStatus search attribute on the server.
-        - The In flight line still shows ai_investigate. That also comes from the server.
-    - In Temporal UI look for
-        - Nothing new yet. Temporal is waiting for the heartbeat timeout.
-    - Temporal construct: Heartbeat
-3. **Start the worker again.**
-    - Click
-        - Wait about 10 seconds.
-        - Click Worker START.
-    - You'll see (console)
-        - The In flight line shows ai_investigate at attempt 2.
-        - The last error says "activity Heartbeat timeout".
-        - The investigation finishes faster this time. It resumes from its last checkpoint.
-    - In Temporal UI look for
-        - Activity Task Started for ai_investigate shows Attempt 2.
-        - Its Last Failure says the heartbeat timed out.
-        - fetch_alert and ai_triage each completed only once. They were not run again.
-    - Temporal construct: Heartbeat and event history
-4. **Wait for the draft report.**
-    - Click
-        - Nothing. Wait about 10 seconds.
-    - You'll see (console)
-        - The stage changes to DRAFTING.
-        - Then it changes to PENDING_REVIEW.
-        - Draft 1 and a PDF link appear.
-        - A 30-minute countdown starts.
-    - In Temporal UI look for
-        - Activity Task Completed for llm_call. The draft text is stored in this event.
-        - Timer Started with a 30-minute duration.
-    - Temporal construct: Activity, Timer and Query
-5. **Take SOAR down and approve.**
-    - Click
-        - Click SOAR STOP.
-        - Click Approve.
-    - You'll see (console)
-        - The stage changes to CONTAINING.
-        - The In flight line shows contain.
-        - Its attempt number keeps rising.
-        - The last error is a connection error.
-    - In Temporal UI look for
-        - Workflow Execution Signaled.
-        - Timer Canceled. The review deadline is no longer needed.
-    - Temporal construct: Signal and retry policy
-6. **Bring SOAR back.**
-    - Click
-        - Click SOAR START.
-    - You'll see (console)
-        - Within about 30 seconds the stage changes to FILED.
-        - Click SOAR tickets & DB.
-        - There is one ticket for this case. Its "requests received" is 1.
-        - Two containment actions are listed as active.
-    - In Temporal UI look for
-        - Activity Task Started for contain shows an Attempt above 1.
-        - Activity Task Completed for submit_to_soar. The result is the ticket id.
-    - Temporal construct: Retry policy
+1. **Click the Critical card.**
+    - See: The stage reaches INVESTIGATING with severity high.
+    - Temporal UI: Upsert Workflow Search Attributes with Severity high.
+    - Feature: Search attribute
+2. **Click Worker STOP about 5 seconds into INVESTIGATING.**
+    - See: The list shows "no worker" next to the stage.
+    - See: The stage still shows. It comes from the CaseStatus search attribute.
+    - Temporal UI: Nothing new yet.
+    - Feature: Heartbeat
+3. **Wait 10 seconds and click Worker START.**
+    - See: In flight shows ai_investigate at attempt 2.
+    - See: The last error is "activity Heartbeat timeout".
+    - See: The investigation resumes from its checkpoint.
+    - Temporal UI: ai_investigate Activity Task Started shows Attempt 2.
+    - Temporal UI: fetch_alert and ai_triage completed only once.
+    - Feature: Heartbeat checkpoint
+4. **Watch:** The LLM writes draft 1.
+    - See: The stage reaches PENDING_REVIEW.
+    - See: A 30-minute countdown starts.
+    - Temporal UI: llm_call Activity Task Completed holds the draft.
+    - Temporal UI: Timer Started for 30 minutes.
+    - Feature: Timer
+5. **Click SOAR STOP and then Approve.**
+    - See: The stage shows CONTAINING.
+    - See: In flight shows contain with a rising attempt.
+    - Temporal UI: Workflow Execution Signaled.
+    - Temporal UI: Timer Canceled.
+    - Feature: Signal and retry policy
+6. **Click SOAR START.**
+    - See: The stage changes to FILED.
+    - See: SOAR tickets & DB shows one ticket with 1 request.
+    - Temporal UI: contain Activity Task Started shows an Attempt above 1.
+    - Temporal UI: submit_to_soar Activity Task Completed.
+    - Feature: Retry policy
 
 ![SOAR outage in the console](img/chaos-soar-outage.png)
 
 ### Run 2: SOAR loses its reply
 
-Steps:
-
-1. **Start a new Critical case.**
-    - Click
-        - Click the Critical card.
-        - Wait for the stage to reach PENDING_REVIEW.
-    - You'll see (console)
-        - Draft 1 and the countdown appear.
-    - In Temporal UI look for
-        - Timer Started.
-    - Temporal construct: Workflow
-2. **Make SOAR lose its next reply.**
-    - Click
-        - Click "lose next reply" under SOAR glitch.
-    - You'll see (console)
-        - Nothing changes yet. The glitch waits for the next ticket.
-    - In Temporal UI look for
-        - Nothing yet.
-    - Temporal construct: None. This is a chaos switch.
-3. **Approve.**
-    - Click
-        - Click Approve.
-    - You'll see (console)
-        - The stage changes to FILED after about 2 seconds.
-        - Click SOAR tickets & DB.
-        - This case has one ticket.
-        - Its "requests received" is 2. The second request reused the same key.
-    - In Temporal UI look for
-        - Activity Task Started for submit_to_soar shows Attempt 2.
-        - Its Last Failure is a 502 error.
-        - Activity Task Completed returns the same ticket id.
-    - Temporal construct: Idempotency key
+1. **Click the Critical card and wait for PENDING_REVIEW.**
+    - See: Draft 1 and the countdown appear.
+    - Temporal UI: Timer Started.
+    - Feature: Timer
+2. **Click "lose next reply" and then Approve.**
+    - See: The stage changes to FILED.
+    - See: SOAR tickets & DB shows one ticket with 2 requests.
+    - Temporal UI: submit_to_soar Activity Task Started shows Attempt 2.
+    - Temporal UI: Its Last Failure is a 502.
+    - Temporal UI: The same ticket id comes back.
+    - Feature: Idempotency key
 
 ![Retry in the event history](img/temporal-ui-history.png)
 
 ### Run 3: SOAR rejects the ticket
 
-Steps:
-
-1. **Start a new Critical case.**
-    - Click
-        - Click the Critical card.
-        - Wait for the stage to reach PENDING_REVIEW.
-    - You'll see (console)
-        - Draft 1 and the countdown appear.
-    - In Temporal UI look for
-        - Timer Started.
-    - Temporal construct: Workflow
-2. **Make SOAR reject the next ticket.**
-    - Click
-        - Click "reject next ticket" under SOAR glitch.
-    - You'll see (console)
-        - Nothing changes yet.
-    - In Temporal UI look for
-        - Nothing yet.
-    - Temporal construct: None. This is a chaos switch.
-3. **Approve.**
-    - Click
-        - Click Approve.
-    - You'll see (console)
-        - Within a second the stage changes to ROLLED_BACK.
-        - The audit trail shows two Containment lines.
-        - After them it shows two Compensation lines in reverse order.
-        - Click SOAR tickets & DB. Both containment actions say "rolled back".
-        - There is no ticket for this case.
-    - In Temporal UI look for
-        - Activity Task Failed for submit_to_soar after one attempt.
-        - The failure is marked non-retryable.
-        - Two undo_containment activities follow.
-        - The first one undoes "disable user". The second one undoes "isolate host".
-    - Temporal construct: Non-retryable error and compensation
+1. **Click the Critical card and wait for PENDING_REVIEW.**
+    - See: Draft 1 and the countdown appear.
+    - Temporal UI: Timer Started.
+    - Feature: Timer
+2. **Click "reject next ticket" and then Approve.**
+    - See: The stage changes to ROLLED_BACK.
+    - See: The audit trail shows two Containment lines.
+    - See: Then it shows two Compensation lines in reverse order.
+    - See: SOAR tickets & DB shows both actions "rolled back" and no ticket.
+    - Temporal UI: submit_to_soar Activity Task Failed after one attempt.
+    - Temporal UI: The failure is non-retryable.
+    - Temporal UI: Two undo_containment activities follow.
+    - Feature: Non-retryable error and compensation
 
 ![Compensation in the console](img/compensation-console.png)
 
@@ -247,97 +148,54 @@ You review each draft and ask for changes. Two services fail along the way.
 Without Temporal you would build:
 
 - A table of pending decisions.
-- A poller or webhook that resumes the job when someone clicks.
+- A poller or webhook to resume the job after a click.
 - Request checks in the API layer.
 - A retry loop around the LLM call.
 
 Steps:
 
-1. **Start the case.**
-    - Click
-        - Click the Interactive card.
-    - You'll see (console)
-        - The stage goes from NEW to TRIAGED.
-        - Then it changes to INVESTIGATING.
-    - In Temporal UI look for
-        - Workflow Execution Started.
-    - Temporal construct: Workflow
-2. **Try to approve too early with an Update.**
-    - Click
-        - While the stage is INVESTIGATING, click Approve (Update).
-    - You'll see (console)
-        - A red line appears right away.
-        - It says "Rejected by validator: Case is INVESTIGATING".
-        - The other decision buttons stay disabled.
-    - In Temporal UI look for
-        - Nothing. A rejected Update is never written to the history.
-    - Temporal construct: Update with a validator
-3. **Wait for draft 1.**
-    - Click
-        - Nothing. Wait about 20 seconds.
-    - You'll see (console)
-        - The stage changes to PENDING_REVIEW.
-        - Draft 1 and a 30-minute countdown appear.
-    - In Temporal UI look for
-        - Timer Started.
-    - Temporal construct: Timer
-4. **Ask for a rewrite.**
-    - Click
-        - Click the chip "Add containment steps".
-        - Click Rewrite.
-    - You'll see (console)
-        - The stage changes to DRAFTING.
-        - Draft 2 appears after about 4 seconds.
-        - New lines are marked with a plus sign.
-    - In Temporal UI look for
-        - Workflow Execution Signaled.
-        - Timer Canceled.
-        - A new llm_call.
-        - A new Timer Started.
-    - Temporal construct: Signal
-5. **Widen the search while Splunk is down.**
-    - Click
-        - Click Splunk STOP.
-        - Choose 7d in the window list.
-        - Click Widen search.
-        - Wait about 10 seconds.
-        - Click Splunk START.
-    - You'll see (console)
-        - The In flight line shows run_tool.
-        - Its attempt number keeps rising until START.
-        - An events table then appears under Tool results.
-        - Draft 3 adds a timeline. Its lines are marked with plus signs.
-    - In Temporal UI look for
-        - Activity Task Started for run_tool shows an Attempt above 1.
-        - Activity Task Completed holds the event rows.
-    - Temporal construct: Activity and retry policy
-6. **Apply a MITRE lens while the LLM is down.**
-    - Click
-        - Choose T1110 Brute Force.
-        - Click Apply MITRE lens.
-        - Right away, click LLM STOP.
-        - Wait about 10 seconds.
-        - Click LLM START.
-    - You'll see (console)
-        - The stage stays at DRAFTING.
-        - The In flight line shows llm_call retrying.
-        - After START, draft 4 appears.
-        - It adds a section called MITRE mapping.
-    - In Temporal UI look for
-        - Activity Task Started for llm_call shows an Attempt above 1.
-    - Temporal construct: Retry policy
-7. **Approve with an Update.**
-    - Click
-        - Click Approve (Update).
-    - You'll see (console)
-        - A green line shows the answer from the workflow.
-        - It says "APPROVE accepted on draft 4. Case is now CONTAINING."
-        - The stage then changes to FILED.
-    - In Temporal UI look for
-        - Workflow Execution Update Accepted.
-        - Timer Canceled.
-        - Workflow Execution Update Completed. It holds the result text.
-    - Temporal construct: Update
+1. **Click the Interactive card.**
+    - See: The stage reaches INVESTIGATING.
+    - Temporal UI: Workflow Execution Started.
+    - Feature: Workflow
+2. **Click Approve (Update) while the stage is INVESTIGATING.**
+    - See: A red line says "Rejected by validator".
+    - Temporal UI: Nothing. Rejected Updates are not recorded.
+    - Feature: Update validator
+3. **Watch:** Draft 1 arrives.
+    - See: PENDING_REVIEW with a 30-minute countdown.
+    - Temporal UI: Timer Started.
+    - Feature: Timer
+4. **Click the chip "Add containment steps" and then Rewrite.**
+    - See: Draft 2 appears.
+    - See: New lines are marked with a plus sign.
+    - Temporal UI: Workflow Execution Signaled.
+    - Temporal UI: Timer Canceled and a new Timer Started.
+    - Feature: Signal
+5. **Click Splunk STOP and then Widen search with 7d.**
+    - See: In flight shows run_tool retrying.
+    - Temporal UI: run_tool Activity Task Started shows a rising Attempt.
+    - Feature: Retry policy
+6. **Click Splunk START.**
+    - See: An events table appears under Tool results.
+    - See: Draft 3 adds a timeline.
+    - Temporal UI: run_tool Activity Task Completed.
+    - Feature: Activity
+7. **Apply the T1110 lens and then click LLM STOP right away.**
+    - See: The stage stays at DRAFTING.
+    - See: In flight shows llm_call retrying.
+    - Temporal UI: llm_call Activity Task Started shows a rising Attempt.
+    - Feature: Retry policy
+8. **Click LLM START.**
+    - See: Draft 4 adds a MITRE mapping section.
+    - Temporal UI: llm_call Activity Task Completed.
+    - Feature: Activity
+9. **Click Approve (Update).**
+    - See: A green line shows the answer from the workflow.
+    - See: The stage changes to FILED.
+    - Temporal UI: Workflow Execution Update Accepted.
+    - Temporal UI: Workflow Execution Update Completed.
+    - Feature: Update
 
 ![Update rejected](img/update-rejected.png)
 
@@ -351,52 +209,27 @@ The review timeout is 45 seconds. Nobody decides, so the case escalates.
 
 Without Temporal you would build:
 
-- A cron job that scans for cases past their deadline.
-- If the process that holds a sleep() dies, the case silently sits unreviewed.
+- A cron job that scans for overdue cases.
+- A sleep() in your own process would die with it.
 
 Steps:
 
-1. **Start the case.**
-    - Click
-        - Click the Escalation test card.
-    - You'll see (console)
-        - The case runs like a Critical case.
-    - In Temporal UI look for
-        - Workflow Execution Started.
-    - Temporal construct: Workflow
-2. **Wait for draft 1.**
-    - Click
-        - Nothing. Wait about 20 seconds.
-    - You'll see (console)
-        - The stage changes to PENDING_REVIEW.
-        - A 45-second countdown starts.
-    - In Temporal UI look for
-        - Timer Started with a 45-second duration.
-    - Temporal construct: Timer
-3. **Stop the worker during the countdown.**
-    - Click
-        - Click Worker STOP.
-    - You'll see (console)
-        - The case list shows "no worker".
-        - The countdown keeps running.
-    - In Temporal UI look for
-        - Nothing new yet.
-    - Temporal construct: Timer on the server
-4. **Start the worker after the countdown ends.**
-    - Click
-        - Wait until the countdown reaches 0:00.
-        - Click Worker START.
-    - You'll see (console)
-        - The stage changes to ESCALATED.
-        - The note says "No analyst decision in time".
-    - In Temporal UI look for
-        - Timer Fired at the deadline. It fired while the worker was down.
-        - Upsert Workflow Search Attributes. CaseStatus is set to ESCALATED.
-    - Temporal construct: Timer and search attribute
-    - Why it matters
-        - The deadline is a business SLA.
-        - The timer lives on the Temporal server, so the case escalates on time even if workers crash, are mid-deploy or are scaled to zero.
-        - A sleep() or a cron in your own process would die with it, and the case would silently sit unreviewed.
+1. **Click the Escalation test card.**
+    - See: PENDING_REVIEW after about 20 seconds.
+    - See: A 45-second countdown starts.
+    - Temporal UI: Timer Started for 45 seconds.
+    - Feature: Timer
+2. **Click Worker STOP during the countdown.**
+    - See: The list shows "no worker".
+    - See: The countdown keeps running.
+    - Temporal UI: Nothing new yet.
+    - Feature: Timer on the server
+3. **Click Worker START after the countdown ends.**
+    - See: The stage changes to ESCALATED.
+    - Temporal UI: Timer Fired at the deadline while the worker was down.
+    - Temporal UI: Upsert Workflow Search Attributes with CaseStatus ESCALATED.
+    - Feature: Timer
+    - Why it matters: The deadline is a business SLA. The timer lives on the server, so it fires even if every worker has crashed.
 
 ![Countdown](img/escalation-countdown.png)
 
@@ -406,32 +239,22 @@ The alert has no host. Retrying cannot fix that, so the case stops at once.
 
 Without Temporal you would build:
 
-- Every retry loop needs its own list of errors not to retry.
-- Without that list, a broken alert is retried forever.
+- A list of errors not to retry in every retry loop.
+- Without it, a broken alert is retried forever.
 
 Steps:
 
-1. **Start the case.**
-    - Click
-        - Click the Malformed alert card.
-    - You'll see (console)
-        - Within about 2 seconds the stage changes to INVALID.
-        - The note says "Malformed alert … no host field".
-    - In Temporal UI look for
-        - Activity Task Failed for fetch_alert.
-        - It failed on attempt 2. Attempt 1 was the usual Splunk 503, and that one was retried.
-        - The failure type is MalformedAlert. It is marked non-retryable.
-        - Workflow Execution Completed. The workflow itself did not fail.
-    - Temporal construct: Non-retryable error
-2. **Compare it with an outage.**
-    - Click
-        - Nothing. Open the history of any case from an outage run above.
-    - You'll see (console)
-        - Nothing new in the console.
-    - In Temporal UI look for
-        - In an outage the attempt number keeps growing.
-        - There is no Activity Task Failed event.
-    - Temporal construct: Retry policy
+1. **Click the Malformed alert card.**
+    - See: The stage changes to INVALID in about 2 seconds.
+    - See: The note says the alert has no host.
+    - Temporal UI: fetch_alert Activity Task Failed on attempt 2.
+    - Temporal UI: The failure type is MalformedAlert and it is non-retryable.
+    - Temporal UI: Workflow Execution Completed. The workflow did not fail.
+    - Feature: Non-retryable error
+2. **Watch:** Compare its history with an outage run above.
+    - Temporal UI: An outage shows a growing Attempt.
+    - Temporal UI: An outage has no Activity Task Failed event.
+    - Feature: Retry policy
 
 ![Non-retryable failure](img/temporal-ui-nonretryable.png)
 

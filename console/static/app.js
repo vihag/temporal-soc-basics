@@ -144,17 +144,12 @@ function clearSelection() {
 // ---- Modals: scenario guide, records ----
 function openGuide(name, withStart = true) {
   const g = GUIDES[name];
-  const list = items => `<ul>${items.map(x => `<li>${x}</li>`).join('')}</ul>`;
+  const bullets = (label, xs) => (xs || []).map(x => `<li><b>${label}:</b> ${x}</li>`).join('');
   $('modal-body').innerHTML = `<h2>${g.title}</h2><p>${g.summary}</p>
-    <div class="aha"><b>Without Temporal you would build:</b>${list(g.without)}</div>` +
+    <div class="aha"><b>Without Temporal you would build:</b><ul>${g.without.map(x => `<li>${x}</li>`).join('')}</ul></div>` +
     g.runs.map(run => (run.name ? `<h3>${run.name}</h3>` : '') + '<ol class="stepper">' + run.steps.map(s => `
-      <li><b>${s.t}</b>
-        <ul class="parts">
-          <li><b>Click</b>${list(s.click)}</li>
-          <li><b>You'll see (console)</b>${list(s.see)}</li>
-          <li><b>In Temporal UI look for</b>${list(s.ui)}</li>
-          <li><b>Temporal construct:</b> <span class="construct">${s.c}</span></li>
-        </ul>${s.why ? `<div class="aha"><b>Why it matters:</b> ${s.why}</div>` : ''}</li>`).join('') + '</ol>').join('') +
+      <li><b>${s.click || 'Watch: ' + s.watch}</b><ul class="parts">${bullets('See', s.see)}${bullets('Temporal UI', s.ui)}
+        <li><b>Feature:</b> <span class="construct">${s.f}</span></li>${s.why ? bullets('Why it matters', [s.why]) : ''}</ul></li>`).join('') + '</ol>').join('') +
     (withStart ? `<button class="primary big" onclick="startScenario('${name}')">Start scenario</button>` : '');
   recordsOpen = false;
   $('modal').classList.remove('hidden');

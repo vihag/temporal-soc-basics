@@ -41,18 +41,20 @@ docker compose up --build
     - It names the events to look for in the Temporal UI.
 - [DEMO.md](DEMO.md) has the same steps for reading offline.
 
-The opening of Critical run 1 looks like this:
+The Benign scenario looks like this:
 
-1. **Start the case.**
-    - Click
-        - Click the Critical card.
-    - You'll see (console)
-        - The stage goes from NEW to TRIAGED.
-        - Severity is high.
-        - The stage then changes to INVESTIGATING.
-    - In Temporal UI look for
-        - Upsert Workflow Search Attributes. Severity is set to high.
-    - Temporal construct: Workflow and search attribute
+1. **Click the Benign card.**
+    - See: A new case appears with stage NEW.
+    - Temporal UI: Workflow Execution Started.
+    - Feature: Workflow
+2. **Watch:** The first Splunk fetch fails and is retried after 2 seconds.
+    - See: The stage stays at NEW for about 2 seconds.
+    - Temporal UI: fetch_alert Activity Task Started shows Attempt 2.
+    - Feature: Retry policy
+3. **Watch:** Triage says low and the case closes itself.
+    - See: The stage changes to TRIAGED and then CLOSED.
+    - Temporal UI: Workflow Execution Completed.
+    - Feature: Workflow (the decision is plain code)
 
 <sub>Optional: a real LLM via `LLM_MODEL` / `LLM_API_KEY` on the worker (plus `litellm` in requirements). Not needed.</sub>
 
