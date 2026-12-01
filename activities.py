@@ -16,8 +16,18 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
-from models import Alert, CaseStatus, LLMCallInput, PDFGenerationInput, ToolCall, ToolResult, Triage
+from models import (
+    Alert,
+    CaseStatus,
+    Containment,
+    LLMCallInput,
+    PDFGenerationInput,
+    ToolCall,
+    ToolResult,
+    Triage,
+)
 
 SPLUNK_URL = os.getenv("SPLUNK_URL", "http://localhost:8001")
 LLM_URL = os.getenv("LLM_URL", "http://localhost:8002")
@@ -29,16 +39,26 @@ INVESTIGATE_STEPS = int(os.getenv("INVESTIGATE_STEPS", "15"))  # one Splunk sear
 
 
 async def call(method: str, url: str, **kwargs) -> dict:
-    """One HTTP call. Any error (service down, 500) raises, so Temporal retries."""
+    """One HTTP call. Service down or 5xx: raise, Temporal retries.
+    4xx means the request itself is wrong: retrying can't fix it, so fail at once."""
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.request(method, url, **kwargs)
+        if 400 <= response.status_code < 500:
+            raise ApplicationError(
+                f"{response.status_code}: {response.text}", type="Rejected", non_retryable=True
+            )
         response.raise_for_status()
         return response.json()
 
 
 @activity.defn
 async def fetch_alert(alert_id: str) -> Alert:
-    return Alert(**await call("GET", f"{SPLUNK_URL}/alerts/{alert_id}"))
+    data = await call("GET", f"{SPLUNK_URL}/alerts/{alert_id}")
+    if not data.get("host"):  # bad input: no retry will ever fix it
+        raise ApplicationError(
+            f"Malformed alert {alert_id}: no host field", type="MalformedAlert", non_retryable=True
+        )
+    return Alert(**data)
 
 
 @activity.defn
@@ -102,6 +122,18 @@ async def submit_to_soar(idempotency_key: str, summary: str, pdf: str) -> str:
 
 
 @activity.defn
+async def contain(step: Containment) -> None:
+    """Containment in SOAR (isolate host / disable user). Keyed, so a retry is harmless."""
+    await call("POST", f"{SOAR_URL}/containment", json=step.__dict__)
+
+
+@activity.defn
+async def undo_containment(step: Containment) -> None:
+    """Compensation: roll a containment step back (release host / re-enable user)."""
+    await call("POST", f"{SOAR_URL}/containment/{step.key}/undo")
+
+
+@activity.defn
 async def save_case(case: CaseStatus) -> None:
     """Upsert the case into the SOC app's own Postgres. Same workflow id = same row: retry-safe."""
     async with await psycopg.AsyncConnection.connect(DB_URL, connect_timeout=5) as db:
@@ -130,6 +162,8 @@ ACTIVITIES = [
     run_tool,
     llm_call,
     create_pdf,
+    contain,
     submit_to_soar,
+    undo_containment,
     save_case,
 ]

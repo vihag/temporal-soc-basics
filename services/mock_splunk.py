@@ -70,8 +70,10 @@ def get_alert(alert_id: str):
     attempts[alert_id] = attempts.get(alert_id, 0) + 1
     if attempts[alert_id] <= FLAKY:
         raise HTTPException(503, f"Splunk search timed out (try {attempts[alert_id]})")
+    if alert_id.startswith("bad-"):  # a broken detection rule: the alert has no host
+        return {"alert_id": alert_id, "rule": "suspicious-powershell", "host": ""}
     rule = "benign-admin-login" if alert_id.startswith("fp-") else "suspicious-powershell"
-    return {"alert_id": alert_id, "rule": rule, "host": f"host-{alert_id[-3:]}"}
+    return {"alert_id": alert_id, "rule": rule, "host": f"host-{alert_id[-3:]}", "user": "j.doe"}
 
 
 @app.post("/search")

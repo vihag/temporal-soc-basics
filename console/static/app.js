@@ -28,11 +28,11 @@ async function refreshList() {
   else if (selected && seen) clearSelection();  // it was listed and now isn't: e.g. after a reset
   $('rows').innerHTML = cases.map(c => `
     <tr class="${c.id === selected ? 'sel' : ''}" onclick="select('${c.id}')">
-      <td>${esc(c.id)}</td><td>${badge(c.status)}</td><td>${c.drafts ?? ''}</td>
+      <td>${esc(c.id)}</td><td>${badge(c.status)}${c.no_worker ? ' <span class="muted small" title="No worker to answer the query: stage comes from the CaseStatus search attribute">no worker</span>' : ''}</td><td>${c.drafts ?? ''}</td>
       <td>${c.status === 'PENDING_REVIEW' ? '<span class="countdown" data-case="' + c.id + '"></span>' : ''}</td></tr>`).join('');
   tick();
 }
-function select(id) { selected = id; seen = false; lastJson = ''; draftView = null; refreshDetail(); refreshList(); }
+function select(id) { $('update-result').className = 'hidden'; selected = id; seen = false; lastJson = ''; draftView = null; refreshDetail(); refreshList(); }
 
 // ---- Selected case ----
 async function refreshDetail() {
@@ -47,7 +47,7 @@ async function refreshDetail() {
   const waiting = c.status === 'PENDING_REVIEW';
   document.querySelectorAll('.act').forEach(b => { b.disabled = !waiting; });
   const prefix = c.id.split('-')[1];
-  const guide = {fp: 'benign', crit: 'critical', int: 'interactive', esc: 'escalation'}[prefix];
+  const guide = {fp: 'benign', crit: 'critical', int: 'interactive', esc: 'escalation', bad: 'malformed'}[prefix];
   $('head').innerHTML = `
     <span class="head-title">${esc(c.id)}</span>${badge(c.status)}
     <div class="meta">
@@ -99,10 +99,22 @@ function tick() {
 }
 
 // ---- Actions ----
+// Signal: fire-and-forget. The buttons are only enabled while a draft waits for review.
 async function decide(decision, text = '') {
   if (decision !== 'APPROVE' && !text) { alert('Please fill in the field next to the button.'); return; }
   await api(`/api/cases/${selected}/signal`, {decision, text});
   if (decision === 'REWRITE') setv('feedback', '');
+}
+// Update: always enabled on purpose. The workflow's validator decides, and we get an answer back.
+async function decideUpdate(decision) {
+  const el = $('update-result');
+  el.className = ''; el.textContent = 'Update sent, waiting for the workflow to answer…';
+  try {
+    el.textContent = 'Update result: ' + (await api(`/api/cases/${selected}/update`, {decision})).result;
+  } catch (e) {
+    el.className = 'err';
+    el.textContent = (() => { try { return JSON.parse(e.message).detail; } catch { return e.message; } })();
+  }
 }
 
 const SERVICES = [['mock-llm', 'LLM'], ['mock-splunk', 'Splunk'], ['mock-soar', 'SOAR'], ['postgres', 'Postgres'], ['worker', 'Worker']];
@@ -111,8 +123,9 @@ function renderChaos(status = {}) {
   $('chaos').innerHTML =
     SERVICES.map(([s, l]) => `<div class="lbl">${dot(s)}${l}</div>`).join('') + '<div class="lbl">SOAR glitch</div>' +
     SERVICES.map(([s]) => `<button onclick="chaos('${s}','start')">START</button>`).join('') +
-    `<button onclick="api('/api/chaos/soar-lose-reply', {})" title="SOAR files the next ticket, then the reply is lost">lose next reply</button>` +
-    SERVICES.map(([s]) => `<button onclick="chaos('${s}','stop')">STOP</button>`).join('') + '<div></div>';
+    `<button onclick="api('/api/chaos/soar-lose-reply', {})" title="SOAR files the next ticket, then the reply is lost (502: retried)">lose next reply</button>` +
+    SERVICES.map(([s]) => `<button onclick="chaos('${s}','stop')">STOP</button>`).join('') +
+    `<button onclick="api('/api/chaos/soar-reject', {})" title="SOAR refuses the next ticket for good (422: non-retryable), so containment is rolled back">reject next ticket</button>`;
 }
 async function chaos(s, action) { await api(`/api/chaos/${s}/${action}`, {}); refreshServices(); }
 async function refreshServices() { try { renderChaos(await api('/api/services')); } catch {} }
@@ -120,7 +133,7 @@ async function refreshServices() { try { renderChaos(await api('/api/services'))
 async function resetAll() {
   if (!confirm('End all cases and clear tickets, database and PDFs?')) return;
   await api('/api/reset', {});
-  closeModal(); clearSelection(); refreshList(); refreshServices();
+  closeModal(); clearSelection(); $('update-result').className = 'hidden'; refreshList(); refreshServices();
 }
 function clearSelection() {
   selected = null; current = null; lastJson = ''; draftView = null;
@@ -131,10 +144,10 @@ function clearSelection() {
 // ---- Modals: scenario guide, records ----
 function openGuide(name, withStart = true) {
   const g = GUIDES[name];
-  $('modal-body').innerHTML = `<h2>${g.title}</h2><div class="aha">${g.aha}</div>` +
+  $('modal-body').innerHTML = `<h2>${g.title}</h2><div class="aha"><b>Without Temporal:</b> ${g.without}</div>` +
     g.runs.map(run => (run.name ? `<h3>${run.name}</h3>` : '') + '<ol class="stepper">' + run.steps.map(s => `
-      <li><b>${s.t}</b>${s.g !== '-' ? `<span class="g">${s.g}</span>` : ''}
-        <p>${s.what}</p>
+      <li><b>${s.t}</b>${s.g !== '-' ? `<span class="g">${s.g}</span>` : ''}${s.c ? `<span class="construct">${s.c}</span>` : ''}
+        <p>${s.what}</p>${s.why ? `<div class="aha"><b>Why it matters:</b> ${s.why}</div>` : ''}
         <p class="lookfor"><b>Console:</b> ${s.console}</p>
         ${s.history !== '-' ? `<p class="lookfor"><b>Event history:</b> ${s.history}</p>` : ''}</li>`).join('') + '</ol>').join('') +
     (withStart ? `<button class="primary big" onclick="startScenario('${name}')">Start scenario</button>` : '');
@@ -149,8 +162,11 @@ async function renderRecords() {
   if (!recordsOpen) return;
   const r = await api('/api/records');
   const tickets = Object.entries(r.tickets).map(([key, t]) => ({ticket: t.ticket_id, idempotency_key: key, requests_received: t.requests, pdf: t.pdf}));
+  const contained = Object.values(r.containment).map(a => ({idempotency_key: a.key, action: a.action, target: a.target, state: a.state}));
   $('modal-body').innerHTML = `<h2>SOAR tickets</h2>
     <p class="muted">One row per idempotency key. "requests received" counts every submit, including Temporal's retries.</p>${table(tickets)}
+    <h2 style="margin-top:16px">SOAR containment actions</h2>
+    <p class="muted">Done before filing. "rolled back" = undone by the compensation when filing failed for good.</p>${table(contained)}
     <h2 style="margin-top:16px">App database (Postgres): cases</h2>
     <p class="muted">The SOC app's own system of record, written by the save_case activity (upsert by workflow id).</p>${table(r.db)}
     ${r.errors.map(e => `<p class="muted">⚠ ${esc(e)}</p>`).join('')}`;

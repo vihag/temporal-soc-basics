@@ -12,7 +12,10 @@ x-app: &app
 services:
   temporal:
     image: temporalio/temporal:latest
-    command: server start-dev --ip 0.0.0.0
+    # Search attributes must be registered before a workflow can set them.
+    command: >-
+      server start-dev --ip 0.0.0.0
+      --search-attribute CaseStatus=Keyword --search-attribute Severity=Keyword
     ports: ["${TEMPORAL_PORT:-7233}:7233", "${UI_PORT:-8233}:8233"]
     healthcheck:
       test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]

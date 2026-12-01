@@ -1,75 +1,59 @@
 # temporal-soc-basics
 
-A security alert becomes a **case**. A Temporal workflow:
+A security alert becomes a **case**, and every case ends in exactly one outcome — closed,
+escalated, rejected, or containment plus **one** SOAR ticket — whatever breaks on the way.
+A Temporal workflow:
 
-1. fetches the alert from Splunk (flaky on purpose, to show retries)
-2. triages it with AI (`fp-` false positives close themselves)
+1. fetches the alert from Splunk (flaky on purpose; a malformed alert fails fast, non-retryable)
+2. triages it with AI (false positives close themselves)
 3. runs a slow, heartbeating "agentic" investigation
-4. has an LLM draft an incident report and a PDF, and saves the case to the app database
-5. **waits for the analyst's Signal**: approve, reject, rewrite, widen (24h/72h/7d) or MITRE lens
-6. on approve, files **exactly one** SOAR ticket
+4. has an LLM draft an incident report and a PDF, and saves the case to the app's Postgres
+5. **waits for the analyst** (Signal or validated Update): approve, reject, rewrite, widen (24h/72h/7d) or MITRE lens — and escalates if nobody answers in time
+6. on approve: isolates the host, disables the user, files **exactly one** SOAR ticket; if SOAR refuses the ticket, the containment is **rolled back** (saga)
 
-**Docs site (read this first, it takes 5 minutes): https://vihag.github.io/temporal-soc-basics/**
+**Docs site (5-minute read before the demo): https://vihag.github.io/temporal-soc-basics/**
 
 ![Console](docs/img/overview.png)
 
-The workflow core (`models.py`, `workflow.py`, `activities.py`, `worker.py`, `starter.py`) follows
-the layout and Signal loop of Temporal's durable-AI tutorial
-([human in the loop](https://learn.temporal.io/tutorials/ai/building-durable-ai-applications/human-in-the-loop/),
-[code](https://github.com/temporalio/edu-ai-workshop-foundations/tree/main/demos/module_one_03_human_in_the_loop)).
-Everything else is a separate container: mock Splunk, LLM and SOAR, the app's Postgres, and the console.
+## Quickstart — no keys or accounts needed
 
-## Quickstart
+The Temporal dev server and all services (mock Splunk, LLM, SOAR, plus Postgres) run in docker
+compose. You need Docker and nothing else.
 
 ```bash
 docker compose up --build
 ```
 
-Then open the console at http://localhost:8080 and the Temporal UI at http://localhost:8233.
-If a port is busy, remap it: `TEMPORAL_PORT=17233 UI_PORT=18233 CONSOLE_PORT=18080 docker compose up --build`.
-Pick a scenario at the bottom left. It opens a step-by-step guide; see [DEMO.md](DEMO.md).
+Console: http://localhost:8080 · Temporal UI: http://localhost:8233.
+Port busy? `TEMPORAL_PORT=17233 UI_PORT=18233 CONSOLE_PORT=18080 docker compose up --build`.
+Upgrading from an older checkout? `docker compose down -v` first.
 
-## Architecture
+Click a scenario (bottom left) to start it; the **Guide** link under it explains each step. See [DEMO.md](DEMO.md).
 
-```mermaid
-flowchart LR
-  console["console :8080"] -- "start · signal · query" --> temporal["Temporal dev server :7233 · UI :8233"]
-  console -. "stop / start (docker socket)" .-> mocks
-  temporal -- tasks --> worker["worker: CaseWorkflow + activities"]
-  subgraph mocks["outside world"]
-    splunk["mock-splunk"]
-    llm["mock-llm"]
-    soar["mock-soar"]
-    pg[("postgres: app DB")]
-  end
-  worker -- HTTP --> splunk & llm & soar
-  worker -- upsert --> pg
-```
+<sub>Optional: a real LLM via `LLM_MODEL` / `LLM_API_KEY` on the worker (plus `litellm` in requirements). Not needed.</sub>
 
-**Why a separate Postgres?** Temporal's own storage (the dev server's built-in store here)
-holds *execution state*: histories, timers, task queues. The SOC app keeps its own system of
-record (cases and dispositions) in Postgres, written by an idempotent `save_case` activity.
-Keeping them apart is the normal pattern: app data can be queried, reported on and migrated
-without touching Temporal.
+## Layout
+
+The workflow core (`models.py`, `workflow.py`, `activities.py`, `worker.py`, `starter.py`) follows
+Temporal's durable-AI tutorial
+([module_one_03_human_in_the_loop](https://github.com/temporalio/edu-ai-workshop-foundations/tree/main/demos/module_one_03_human_in_the_loop)).
+Everything else is a separate container: mock Splunk, LLM and SOAR, the app's Postgres, and the console.
 
 ## Where each guarantee lives
 
-| Guarantee | Where | What Temporal does | Show it with |
+| Guarantee | Temporal construct | Where | Show it with |
 |---|---|---|---|
-| Workflows decide, activities do | `workflow.py` vs `activities.py` | The workflow only orders steps and keeps state; I/O is in activities, so history can be replayed | Benign |
-| Durability | `workflow.py` `heartbeat_timeout=5s`; `activities.py` heartbeat checkpoint | Finished steps are never re-run; a dead worker is detected in 5s and the step resumes from its checkpoint | Critical run 1 + Worker STOP |
-| Retries | `workflow.py` `RETRY` (1s → 10s backoff, unlimited) | Outages become waits; there are no retry loops in our code | any STOP button |
-| Human in the loop | `user_decision_signal`, `get_status`, `wait_condition(timeout)` | Decisions are recorded in history; waiting is free; a server-side timer escalates | Interactive, Escalation test |
-| Idempotency | SOAR key `case-…-soar`; Postgres upsert by workflow id | At-least-once activities + stable keys = exactly-once effects | Critical run 2 (lose next reply) |
+| Durability | heartbeat + event history | `ai_investigate` checkpoint, `heartbeat_timeout=5s` | Critical run 1, Worker STOP |
+| Retries | retry policy (2s ×2 → 30s, unlimited) | `RETRY` in `workflow.py` | any STOP button |
+| Fast failure | non-retryable `ApplicationError` | `fetch_alert`, `call()` on 4xx | Malformed alert |
+| Human in the loop | Signal, Update (validator), Query | `user_decision_signal`, `decide`, `get_status` | Interactive |
+| Deadlines | server-side Timer | `wait_condition(timeout=…)` | Escalation test |
+| Exactly-once effects | idempotency keys | `case-…-soar`, Postgres upsert | Critical run 2 (lose next reply) |
+| Undo on failure | compensation (saga) | step 5 in `workflow.py` | Critical run 3 (reject next ticket) |
+| Find cases | search attributes `CaseStatus`, `Severity` | `_set_status`, compose flags | Temporal UI: `CaseStatus="ROLLED_BACK"` |
 
-| Draft history and audit trail | Lost reply in the Event History |
+| Compensation in the Temporal UI | Update in the event history |
 |---|---|
-| ![Audit](docs/img/audit-trail.png) | ![History](docs/img/temporal-ui-history.png) |
+| ![Compensation](docs/img/temporal-ui-compensation.png) | ![Update](docs/img/temporal-ui-update-events.png) |
 
-## What I'd add next
-
-- **Updates instead of Signals** for decisions: they return a result, and a validator can refuse bad input (we use Signals to match the tutorial).
-- **Schedules**: a shift report every 8 hours.
-- **Versioning**: `workflow.patched()` to change the flow while cases are in flight.
-- **Child workflows**: one intake workflow that starts a child per alert.
-- **Payload codec**: encrypt alert data before it reaches the Temporal server.
+Roadmap (versioning, child workflows, continue-as-new, schedules): see the [docs](https://vihag.github.io/temporal-soc-basics/roadmap/).

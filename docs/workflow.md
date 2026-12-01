@@ -1,11 +1,13 @@
 # The workflow
 
-`CaseWorkflow` in `workflow.py` follows the shape of Temporal's durable-AI tutorial
-(`GenerateReportWorkflow`): call activities, then loop on a human Signal. Workflow id = `case-<alert id>`.
+`CaseWorkflow` in `workflow.py` has the shape of the `GenerateReportWorkflow` in Temporal's
+durable-AI tutorial: call activities, then loop on a human decision. Workflow id = `case-<alert id>`,
+so one alert can never open two cases.
 
 ```mermaid
 stateDiagram-v2
   [*] --> NEW
+  NEW --> INVALID: malformed alert (non-retryable)
   NEW --> TRIAGED: fetch_alert, ai_triage
   TRIAGED --> CLOSED: severity low
   TRIAGED --> INVESTIGATING: severity high
@@ -13,24 +15,32 @@ stateDiagram-v2
   DRAFTING --> PENDING_REVIEW: llm_call, create_pdf, save_case
   PENDING_REVIEW --> DRAFTING: rewrite
   PENDING_REVIEW --> INVESTIGATING: widen / lens (run_tool)
-  PENDING_REVIEW --> FILING: approve
+  PENDING_REVIEW --> CONTAINING: approve
   PENDING_REVIEW --> REJECTED: reject
   PENDING_REVIEW --> ESCALATED: timer fired, or 4 drafts
+  CONTAINING --> FILING: isolate host, disable user
   FILING --> FILED: submit_to_soar
-  CLOSED --> [*]
-  FILED --> [*]
-  REJECTED --> [*]
-  ESCALATED --> [*]
+  FILING --> ROLLED_BACK: ticket rejected, undo containment
 ```
+
+Every stage change is also written to the `CaseStatus` search attribute, so you can filter in
+the Temporal UI (see [messages](messages.md#search-attributes)).
 
 ## Step by step
 
-**1. Gather facts.** Activities with one shared retry policy.
+**1. Gather facts.** One retry policy for everything. A malformed alert is non-retryable.
 
 ```python
-RETRY = RetryPolicy(initial_interval=timedelta(seconds=1), maximum_interval=timedelta(seconds=10))
-alert = await workflow.execute_activity(fetch_alert, input.alert_id, **QUICK)
-triage = await workflow.execute_activity(ai_triage, alert, **QUICK)
+RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=2),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(seconds=30),
+)  # no maximum_attempts: an outage becomes a wait
+
+try:
+    alert = await workflow.execute_activity(fetch_alert, input.alert_id, **QUICK)
+except ActivityError as err:  # only non-retryable errors get here
+    return await self._finish("INVALID", str(err.cause))
 ```
 
 **2. Decide.** Plain Python, so it's replayed the same way after any crash.
@@ -47,35 +57,47 @@ self.case.findings = await workflow.execute_activity(
     ai_investigate,
     alert,
     start_to_close_timeout=timedelta(minutes=2),
-    heartbeat_timeout=timedelta(seconds=5),  # no heartbeat for 5s = worker is dead, retry elsewhere
+    heartbeat_timeout=timedelta(seconds=5),  # no heartbeat for 5s = worker is dead, retry
     retry_policy=RETRY,
 )
 ```
 
-**4. Draft → PDF → save → wait for the analyst.** The tutorial's loop, with a timeout.
+**4. Draft → PDF → save → wait for the analyst.** The tutorial's loop, with a deadline.
 
 ```python
 while continue_user_input_loop:
-    self.case.report = await workflow.execute_activity(
-        llm_call, LLMCallInput(prompt=prompt), **QUICK
-    )
+    self.case.report = await workflow.execute_activity(llm_call, LLMCallInput(prompt), **QUICK)
     self.case.pdf = await workflow.execute_activity(create_pdf, PDFGenerationInput(...), **QUICK)
     await workflow.execute_activity(save_case, self.case, **QUICK)
     try:
         await workflow.wait_condition(
             lambda: self._user_decision.decision != UserDecision.WAIT, timeout=timeout
         )
-    except TimeoutError:
+    except TimeoutError:  # server-side timer fired
         return await self._finish("ESCALATED", "No analyst decision in time")
-    # APPROVE ends the loop; REWRITE adds feedback; WIDEN / LENS run a tool and add its finding
+    # APPROVE ends the loop; REWRITE adds feedback; WIDEN / LENS run a tool and redraft
 ```
 
-**5. File exactly one ticket.**
+**5. Contain, then file exactly one ticket — a saga.** If filing fails for good, undo the
+containment steps that succeeded, newest first.
 
 ```python
-key = f"{workflow.info().workflow_id}-soar"  # same on every retry and every replay
-self.case.ticket_id = await workflow.execute_activity(submit_to_soar, args=[key, ...], **QUICK)
+undo = []
+try:
+    for action, target in [("isolate host", alert.host), ("disable user", alert.user)]:
+        step = Containment(f"{wf_id}-{action.replace(' ', '-')}", action, target)
+        await workflow.execute_activity(contain, step, **QUICK)
+        undo.append(step)
+    self.case.ticket_id = await workflow.execute_activity(
+        submit_to_soar, args=[f"{wf_id}-soar", ...], **QUICK
+    )
+except ActivityError as err:  # non-retryable: SOAR refused the ticket
+    for step in reversed(undo):
+        await workflow.execute_activity(undo_containment, step, **QUICK)
+    return await self._finish("ROLLED_BACK", f"Filing failed: {err.cause}")
 ```
+
+The `undo` list is workflow state, so it survives a worker crash: the compensation still runs.
 
 !!! note "Replay-safe audit trail"
     Audit entries use `workflow.now()`, not `datetime.now()`, so replaying the history gives

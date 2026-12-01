@@ -10,13 +10,13 @@ from pathlib import Path
 import docker
 import httpx
 import psycopg
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowUpdateFailedError
 
 from models import TASK_QUEUE, CaseInput, UserDecision, UserDecisionSignal, workflow_id
-from workflow import CaseWorkflow
+from workflow import CASE_STATUS, CaseWorkflow
 
 app = FastAPI()
 STATIC = Path(__file__).with_name("static")
@@ -34,6 +34,7 @@ SCENARIOS = {
     "critical": ("crit", 1800),
     "interactive": ("int", 1800),
     "escalation": ("esc", 45),
+    "malformed": ("bad", 1800),
 }
 QUERY_TIMEOUT = timedelta(seconds=1)
 _client: Client | None = None
@@ -74,7 +75,8 @@ async def cases():
             )
             row |= {"status": case.status, "drafts": case.drafts, "deadline": case.review_deadline}
         except Exception:
-            row["status"] = "NO WORKER"
+            # No worker to answer: fall back to the search attribute, kept by the server.
+            row |= {"status": wf.typed_search_attributes.get(CASE_STATUS, "?"), "no_worker": True}
         rows.append(row)
     return rows
 
@@ -107,6 +109,20 @@ async def signal(wf_id: str, body: dict):
     handle = (await temporal()).get_workflow_handle(wf_id)
     await handle.signal(CaseWorkflow.user_decision_signal, data)
     return {"ok": True}
+
+
+@app.post("/api/cases/{wf_id}/update")
+async def update(wf_id: str, body: dict):
+    """Same decision, sent as an Update: validated first, and we wait for the answer."""
+    data = UserDecisionSignal(UserDecision(body["decision"]), body.get("text", ""), "analyst")
+    handle = (await temporal()).get_workflow_handle(wf_id)
+    try:
+        result = await handle.execute_update(
+            CaseWorkflow.decide, data, rpc_timeout=timedelta(seconds=20)
+        )
+    except WorkflowUpdateFailedError as e:
+        raise HTTPException(409, f"Rejected by validator: {e.cause.message}") from None
+    return {"result": result}
 
 
 @app.post("/api/scenario/{name}")
@@ -142,12 +158,18 @@ def soar_lose_reply():
     return httpx.post(f"{SOAR_URL}/chaos/lose-next-reply").json()
 
 
+@app.post("/api/chaos/soar-reject")
+def soar_reject():
+    return httpx.post(f"{SOAR_URL}/chaos/reject-next").json()
+
+
 @app.get("/api/records")
 def records():
     """What the outside systems hold: SOAR tickets and the app database rows."""
-    out: dict = {"tickets": {}, "db": [], "errors": []}
+    out: dict = {"tickets": {}, "containment": {}, "db": [], "errors": []}
     try:
         out["tickets"] = httpx.get(f"{SOAR_URL}/tickets", timeout=2).json()
+        out["containment"] = httpx.get(f"{SOAR_URL}/containment", timeout=2).json()
     except Exception as e:
         out["errors"].append(f"SOAR: {e}")
     try:

@@ -21,6 +21,7 @@ class Alert:
     alert_id: str
     rule: str
     host: str
+    user: str = ""
 
 
 @dataclass
@@ -66,6 +67,15 @@ class ToolResult:
 
 
 @dataclass
+class Containment:
+    """One containment step in SOAR (isolate a host, disable a user). Undone if filing fails."""
+
+    key: str  # idempotency key: case-…-isolate-host
+    action: str  # "isolate host" | "disable user"
+    target: str
+
+
+@dataclass
 class LLMCallInput:
     prompt: str
 
@@ -85,7 +95,8 @@ class CaseInput:
 @dataclass
 class CaseStatus:
     alert_id: str
-    # NEW TRIAGED INVESTIGATING DRAFTING PENDING_REVIEW FILING FILED REJECTED CLOSED ESCALATED
+    # NEW TRIAGED INVESTIGATING DRAFTING PENDING_REVIEW CONTAINING FILING
+    # then one of: FILED CLOSED REJECTED ESCALATED ROLLED_BACK INVALID
     status: str
     severity: str = ""
     findings: str = ""
