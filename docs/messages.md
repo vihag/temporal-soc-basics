@@ -2,8 +2,8 @@
 
 | Kind | Name | Used for | In the event history |
 |---|---|---|---|
-| Signal | `user_decision_signal(UserDecisionSignal)` | approve, reject, rewrite, widen, lens (the console's main buttons) | Workflow Execution Signaled |
-| Update | `decide(UserDecisionSignal) -> str`, with a validator | the same decisions, validated and answered ("Approve (Update)") | Workflow Execution Update Accepted / Completed; a refused Update leaves nothing |
+| Signal | `user_decision_signal(UserDecisionSignal)` | the console's Reject, Rewrite, Widen and Lens buttons | Workflow Execution Signaled |
+| Update | `decide(UserDecisionSignal) -> str`, with a validator | the console's Approve button | Workflow Execution Update Accepted and Update Completed. A refused Update leaves nothing. |
 | Query | `get_status() -> CaseStatus` | console polling: stage, drafts, audit, deadline | nothing (read-only) |
 | Timer | `wait_condition(..., timeout=30 min)` (45s in the Escalation test) | review deadline | Timer Started, then Timer Canceled (a decision came) or Timer Fired (escalate) |
 | Search attributes | `CaseStatus`, `Severity` (Keyword) | filter cases in the Temporal UI; list status when no worker is up | Upsert Workflow Search Attributes |
@@ -13,16 +13,16 @@ The decision carries `decision`, `additional_prompt` (feedback, window, MITRE id
 
 ## Signal and Update
 
-The analyst's decision can reach the waiting workflow in two ways, and the app offers both so you
-can compare them. The human-in-the-loop pattern itself comes from Temporal's durable-AI tutorial:
+The analyst's decision reaches the waiting workflow in one of two ways, depending on what the
+analyst needs back. The human-in-the-loop pattern itself comes from Temporal's durable-AI tutorial:
 [module_one_03_human_in_the_loop](https://github.com/temporalio/edu-ai-workshop-foundations/tree/main/demos/module_one_03_human_in_the_loop)
 ([walkthrough](https://learn.temporal.io/tutorials/ai/building-durable-ai-applications/human-in-the-loop/)).
 
-**The Signal** is fire-and-forget. The console's main buttons (Approve, Reject, Rewrite, Widen,
-Lens) send it. The handler only stores the decision; the run loop wakes up from its
-`wait_condition` and acts on it, and the console sees the outcome through the `get_status` Query it
-already polls. It is the simplest option: the fewest constructs, and nothing in the UI has to wait
-for an answer.
+**Steering actions are Signals.** Reject, Rewrite, Widen and Lens are fire-and-forget. The
+handler only stores the decision. The run loop wakes up from its `wait_condition` and acts on it,
+and the console sees the outcome through the `get_status` Query it already polls. The analyst
+doesn't need an answer here: the next draft, or the closed case, is the answer.
+These buttons are only enabled while a draft is waiting for review.
 
 ```python
 @workflow.signal
@@ -30,11 +30,13 @@ async def user_decision_signal(self, decision_data: UserDecisionSignal) -> None:
     self._user_decision = decision_data  # just store it; the run loop acts on it
 ```
 
-**The Update** carries the same decision, but the caller waits for an answer, and a validator can
-refuse the request *before* it is accepted. A refused Update is never written to the event history.
-The console's **Approve (Update)** button sends it, and is deliberately always enabled: press it while
-the case is still `INVESTIGATING` and you get "Rejected by validator: Case is INVESTIGATING…" straight
-back.
+**Approve is an Update.** Approving starts containment and files a ticket, so the analyst needs
+an immediate, validated answer: did my approval land, and on which draft? The caller waits for the
+workflow's reply, and a validator can refuse the request *before* it is accepted. A refused Update
+is never written to the event history. The console's **Approve** button is deliberately always
+enabled: press it while the case is still `INVESTIGATING` and you get "Rejected by validator: Case
+is INVESTIGATING…" straight back. On a draft waiting for review you get "APPROVE accepted on draft N.
+Case is now CONTAINING."
 
 ```python
 @workflow.update

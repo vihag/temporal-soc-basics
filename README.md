@@ -9,7 +9,7 @@ containment plus **one** SOAR ticket), whatever breaks along the way. One run of
 2. triages it with AI (false positives close themselves)
 3. runs a slow, heartbeating "agentic" investigation
 4. has an LLM draft an incident report and a PDF, and saves the case to the app's Postgres
-5. **waits for the analyst** (Signal or validated Update): approve, reject, rewrite, widen (24h/72h/7d) or MITRE lens — and escalates if nobody answers in time
+5. **waits for the analyst**: Approve is a validated Update with an immediate answer; reject, rewrite, widen (24h/72h/7d) and MITRE lens are Signals. The case escalates if nobody answers in time
 6. on approve: isolates the host, disables the user, files **exactly one** SOAR ticket; if SOAR refuses the ticket, the containment is **rolled back** (saga)
 
 **Docs site (5-minute read before the demo): https://vihag.github.io/temporal-soc-basics/**
@@ -72,7 +72,7 @@ Everything else is a separate container: mock Splunk, LLM and SOAR, the app's Po
 | Durability | heartbeat + event history | `ai_investigate` checkpoint, `heartbeat_timeout=5s` | Critical run 1, Worker STOP |
 | Retries | retry policy (2s ×2 → 30s, unlimited) | `RETRY` in `workflow.py` | any STOP button |
 | Fast failure | non-retryable `ApplicationError` | `fetch_alert`, `call()` on 4xx | Malformed alert |
-| Human in the loop | Signal, Update (validator), Query | `user_decision_signal`, `decide`, `get_status` | Interactive |
+| Human in the loop | Update for Approve (validator), Signals for steering, Query | `user_decision_signal`, `decide`, `get_status` | Interactive |
 | Deadlines | server-side Timer | `wait_condition(timeout=…)` | Escalation test |
 | Exactly-once effects | idempotency keys | `case-…-soar`, Postgres upsert | Critical run 2 (lose next reply) |
 | Undo on failure | compensation (saga) | step 5 in `workflow.py` | Critical run 3 (reject next ticket) |

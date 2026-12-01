@@ -93,11 +93,13 @@ Without Temporal you would build:
     - Watch event history: Timer Started for 30 minutes.
     - Feature: Timer
 5. **Click SOAR STOP and then Approve.**
+    - See: A green line says "APPROVE accepted on draft 1".
     - See: The stage shows CONTAINING.
     - See: In flight shows contain with a rising attempt.
-    - Watch event history: Workflow Execution Signaled.
+    - Watch event history: Workflow Execution Update Accepted.
     - Watch event history: Timer Canceled.
-    - Feature: Signal and retry policy
+    - Watch event history: Workflow Execution Update Completed.
+    - Feature: Update and retry policy
 6. **Click SOAR START.**
     - See: The stage changes to FILED.
     - See: SOAR tickets & DB shows one ticket with 1 request.
@@ -160,7 +162,7 @@ Steps:
     - See: The stage reaches INVESTIGATING.
     - Watch event history: Workflow Execution Started.
     - Feature: Workflow
-2. **Click Approve (Update) while the stage is INVESTIGATING.**
+2. **Click Approve while the stage is INVESTIGATING.**
     - See: A red line says "Rejected by validator".
     - Watch event history: Nothing. Rejected Updates are not recorded.
     - Feature: Update validator
@@ -192,7 +194,7 @@ Steps:
     - See: Draft 4 adds a MITRE mapping section.
     - Watch event history: llm_call Activity Task Completed.
     - Feature: Activity
-9. **Click Approve (Update).**
+9. **Click Approve.**
     - See: A green line shows the answer from the workflow.
     - See: The stage changes to FILED.
     - Watch event history: Workflow Execution Update Accepted.

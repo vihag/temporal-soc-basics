@@ -99,13 +99,13 @@ function tick() {
 }
 
 // ---- Actions ----
-// Signal: fire-and-forget. The buttons are only enabled while a draft waits for review.
+// Reject / Rewrite / Widen / Lens are Signals: fire-and-forget, enabled only while a draft waits.
 async function decide(decision, text = '') {
   if (decision !== 'APPROVE' && !text) { alert('Please fill in the field next to the button.'); return; }
   await api(`/api/cases/${selected}/signal`, {decision, text});
   if (decision === 'REWRITE') setv('feedback', '');
 }
-// Update: always enabled on purpose. The workflow's validator decides, and we get an answer back.
+// Approve is an Update, always enabled on purpose: the workflow's validator decides and answers.
 async function decideUpdate(decision) {
   const el = $('update-result');
   el.className = ''; el.textContent = 'Update sent, waiting for the workflow to answer…';

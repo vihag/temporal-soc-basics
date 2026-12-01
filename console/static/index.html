@@ -31,8 +31,7 @@
       <div id="inflight"></div>
       <div class="card actions" id="actions">
         <div class="row">
-          <button class="primary act" onclick="decide('APPROVE')" title="Signal: fire-and-forget">Approve</button>
-          <button class="primary" id="approve-update" onclick="decideUpdate('APPROVE')" title="Update: validated, waits for the answer">Approve (Update)</button>
+          <button class="primary" id="approve-update" onclick="decideUpdate('APPROVE')" title="Sent as an Update: the workflow validates it and answers">Approve</button>
           <input id="reason" placeholder="Reason to reject">
           <button class="danger act" onclick="decide('REJECT', val('reason'))">Reject</button>
         </div>
