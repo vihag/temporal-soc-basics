@@ -23,6 +23,25 @@ stateDiagram-v2
   FILING --> ROLLED_BACK: ticket rejected, undo containment
 ```
 
+### Finishing stages
+
+When the workflow decides an outcome, it does not show the final stage straight away. It first
+shows a finishing stage and saves the final record with `save_case`. Only after that save succeeds
+does it show the final stage and complete. So with Postgres down, a benign case shows `CLOSING`
+until Postgres is back, and only then `CLOSED`.
+
+| Outcome decided | Shown while saving | Shown when saved |
+|---|---|---|
+| Low severity | `CLOSING` | `CLOSED` |
+| Ticket filed | `FILING` | `FILED` |
+| Analyst rejected | `REJECTING` | `REJECTED` |
+| Nobody decided in time | `ESCALATING` | `ESCALATED` |
+| Ticket refused and containment undone | `ROLLING_BACK` | `ROLLED_BACK` |
+| Malformed alert | `INVALIDATING` | `INVALID` |
+
+The state diagram above shows the final stages only. Every stage is also written to the
+`CaseStatus` search attribute.
+
 Every stage change is also written to the `CaseStatus` search attribute, so you can filter in
 the Temporal UI (see [messages](messages.md#search-attributes)).
 

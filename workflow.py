@@ -6,6 +6,7 @@ workflow is replayed from that history and carries on where it left off.
 The review loop mirrors GenerateReportWorkflow in Temporal's durable-AI tutorial.
 """
 
+import dataclasses
 from datetime import timedelta
 
 from temporalio import workflow
@@ -50,6 +51,16 @@ QUICK = {"start_to_close_timeout": timedelta(seconds=15), "retry_policy": RETRY}
 # Registered on the dev server in docker-compose.yml (--search-attribute CaseStatus=Keyword).
 CASE_STATUS = SearchAttributeKey.for_keyword("CaseStatus")
 SEVERITY = SearchAttributeKey.for_keyword("Severity")
+# Final stage -> the stage shown while that outcome is being saved. The case only shows the
+# final stage once save_case has succeeded (e.g. CLOSING while Postgres is down, then CLOSED).
+FINISHING = {
+    "CLOSED": "CLOSING",
+    "FILED": "FILING",
+    "REJECTED": "REJECTING",
+    "ESCALATED": "ESCALATING",
+    "ROLLED_BACK": "ROLLING_BACK",
+    "INVALID": "INVALIDATING",
+}
 TRY_AGAIN = (UserDecision.REWRITE, UserDecision.WIDEN, UserDecision.LENS)
 
 
@@ -209,6 +220,7 @@ class CaseWorkflow:
         # Once filing has failed for good, the business response is ours: compensate.
         # Undo the containment and end as ROLLED_BACK instead of failing the workflow.
         except ActivityError as err:
+            self._set_status("ROLLING_BACK")
             for step in reversed(undo):
                 await workflow.execute_activity(undo_containment, step, **QUICK)
                 self._log("soar", f"Compensation: undo {step.action} {step.target}")
@@ -225,8 +237,11 @@ class CaseWorkflow:
         workflow.upsert_search_attributes([CASE_STATUS.value_set(status)])
 
     async def _finish(self, status: str, note: str) -> CaseStatus:
-        self._set_status(status)
+        """Decision made: show e.g. CLOSING, save the final record, and only then show CLOSED."""
+        self._set_status(FINISHING[status])
         self.case.note, self.case.review_deadline = note, ""
         self._log("system", f"Closed as {status}: {note}")
-        await workflow.execute_activity(save_case, self.case, **QUICK)  # final disposition
+        final = dataclasses.replace(self.case, status=status)  # the DB row gets the final stage
+        await workflow.execute_activity(save_case, final, **QUICK)
+        self._set_status(status)
         return self.case

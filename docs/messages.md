@@ -79,10 +79,14 @@ workflow on every stage change. Filters to paste into the Temporal UI's Workflow
 
 ```text
 CaseStatus="PENDING_REVIEW"
+CaseStatus IN ("CLOSING", "FILING", "ESCALATING")
 Severity="high" AND ExecutionStatus="Running"
 CaseStatus IN ("ROLLED_BACK", "INVALID", "ESCALATED")
 Severity="high" AND CaseStatus IN ("FILED", "ROLLED_BACK")
 ```
+
+The third filter finds cases whose outcome is decided but not saved yet. See
+[finishing stages](workflow.md#finishing-stages).
 
 ![Search attribute filter](img/temporal-ui-search.png)
 

@@ -45,13 +45,14 @@ Steps:
 ### Optional: Postgres outage
 
 1. **Click Postgres STOP and then the Benign card.**
-    - See: The stage says CLOSED.
-    - See: In flight shows save_case retrying.
+    - See: The stage shows CLOSING while save_case retries.
+    - See: In flight shows save_case with a rising attempt.
+    - Watch event history: Upsert Workflow Search Attributes with CaseStatus CLOSING.
     - Watch event history: No Workflow Execution Completed yet.
     - Feature: Retry policy
 2. **Click Postgres START.**
-    - See: The In flight line disappears.
-    - See: SOAR tickets & DB shows one row for the case.
+    - See: The stage changes to CLOSED after Postgres START.
+    - See: SOAR tickets & DB shows one row with stage CLOSED.
     - Watch event history: save_case Activity Task Started shows an Attempt above 1.
     - Watch event history: Workflow Execution Completed.
     - Feature: Idempotent upsert
@@ -129,7 +130,7 @@ Without Temporal you would build:
     - Watch event history: Timer Started.
     - Feature: Timer
 2. **Click "reject next ticket" and then Approve.**
-    - See: The stage changes to ROLLED_BACK.
+    - See: The stage shows ROLLING_BACK and then ROLLED_BACK.
     - See: The audit trail shows two Containment lines.
     - See: Then it shows two Compensation lines in reverse order.
     - See: SOAR tickets & DB shows both actions "rolled back" and no ticket.

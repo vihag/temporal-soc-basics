@@ -96,7 +96,8 @@ class CaseInput:
 class CaseStatus:
     alert_id: str
     # NEW TRIAGED INVESTIGATING DRAFTING PENDING_REVIEW CONTAINING FILING
-    # then one of: FILED CLOSED REJECTED ESCALATED ROLLED_BACK INVALID
+    # while the outcome is saved: CLOSING FILING REJECTING ESCALATING ROLLING_BACK INVALIDATING
+    # and finally one of: CLOSED FILED REJECTED ESCALATED ROLLED_BACK INVALID
     status: str
     severity: str = ""
     findings: str = ""

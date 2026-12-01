@@ -93,7 +93,8 @@ details { margin-bottom: 6px; } summary { cursor: pointer; font-weight: 600; }
 .construct { display: inline-block; font-size: 11px; background: var(--green-tint); color: var(--green);
              border-radius: 10px; padding: 0 8px; margin-left: 6px; }
 .badge.ROLLED_BACK, .badge.INVALID { background: var(--terracotta-tint); color: var(--terracotta); }
-.badge.CONTAINING { background: var(--amber-tint); color: var(--amber); }
+.badge.CONTAINING, .badge.FILING, .badge.CLOSING, .badge.REJECTING, .badge.ESCALATING, .badge.ROLLING_BACK, .badge.INVALIDATING {
+  background: var(--amber-tint); color: var(--amber); border: 1px dashed var(--amber); }
 
 /* Scenario cards: compact, equal size, so the bottom-left panel never scrolls. */
 #scenarios { overflow: hidden; }
