@@ -64,13 +64,13 @@
 
   <section class="panel bottom" id="scenarios">
     <h2>Scenarios</h2>
-    <p class="muted">Click to start a case. "Guide" explains each step and what to look for.</p>
+    <p class="muted">Click a card to start a case; "Guide" explains each step.</p>
     <div class="scenario-row">
-      <div class="scenario-cell"><button class="scenario" onclick="startScenario('benign')"><b>Benign</b><span>auto-close, no human</span></button><a href="#" class="guide-link" onclick="openGuide('benign'); return false">Guide</a></div>
-      <div class="scenario-cell"><button class="scenario" onclick="startScenario('critical')"><b>Critical</b><span>crash, outage, rollback</span></button><a href="#" class="guide-link" onclick="openGuide('critical'); return false">Guide</a></div>
-      <div class="scenario-cell"><button class="scenario" onclick="startScenario('interactive')"><b>Interactive</b><span>analyst steers the AI</span></button><a href="#" class="guide-link" onclick="openGuide('interactive'); return false">Guide</a></div>
-      <div class="scenario-cell"><button class="scenario" onclick="startScenario('escalation')"><b>Escalation test</b><span>45s review timer</span></button><a href="#" class="guide-link" onclick="openGuide('escalation'); return false">Guide</a></div>
-      <div class="scenario-cell"><button class="scenario" onclick="startScenario('malformed')"><b>Malformed alert</b><span>bad input fails fast</span></button><a href="#" class="guide-link" onclick="openGuide('malformed'); return false">Guide</a></div>
+      <div class="scenario-cell"><button class="scenario" onclick="startScenario('benign')"><b>Benign</b><span>no human</span></button><a href="#" class="guide-link" title="How this scenario works" onclick="openGuide('benign'); return false">Guide ›</a></div>
+      <div class="scenario-cell"><button class="scenario" onclick="startScenario('critical')"><b>Critical</b><span>crash · rollback</span></button><a href="#" class="guide-link" title="How this scenario works" onclick="openGuide('critical'); return false">Guide ›</a></div>
+      <div class="scenario-cell"><button class="scenario" onclick="startScenario('interactive')"><b>Interactive</b><span>analyst steers</span></button><a href="#" class="guide-link" title="How this scenario works" onclick="openGuide('interactive'); return false">Guide ›</a></div>
+      <div class="scenario-cell"><button class="scenario" onclick="startScenario('escalation')"><b>Escalation test</b><span>45s timer</span></button><a href="#" class="guide-link" title="How this scenario works" onclick="openGuide('escalation'); return false">Guide ›</a></div>
+      <div class="scenario-cell"><button class="scenario" onclick="startScenario('malformed')"><b>Malformed alert</b><span>fails fast</span></button><a href="#" class="guide-link" title="How this scenario works" onclick="openGuide('malformed'); return false">Guide ›</a></div>
     </div>
   </section>
 
