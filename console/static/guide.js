@@ -1,6 +1,6 @@
 // Scenario guides. One step = one bold action line, then one level of bullets:
 //   click: what to click (or watch: what happens by itself)
-//   see: what the console shows     ui: event names in the Temporal UI (Event History tab)
+//   see: what the console shows     ui: "Watch event history" (Temporal UI, Event History tab)
 //   f: the Temporal feature in play     why: optional "why it matters"
 // DEMO.md and docs/scenarios.md are generated from this file.
 const GUIDES = {

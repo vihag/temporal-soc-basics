@@ -45,15 +45,15 @@ The Benign scenario looks like this:
 
 1. **Click the Benign card.**
     - See: A new case appears with stage NEW.
-    - Temporal UI: Workflow Execution Started.
+    - Watch event history: Workflow Execution Started.
     - Feature: Workflow
 2. **Watch:** The first Splunk fetch fails and is retried after 2 seconds.
     - See: The stage stays at NEW for about 2 seconds.
-    - Temporal UI: fetch_alert Activity Task Started shows Attempt 2.
+    - Watch event history: fetch_alert Activity Task Started shows Attempt 2.
     - Feature: Retry policy
 3. **Watch:** Triage says low and the case closes itself.
     - See: The stage changes to TRIAGED and then CLOSED.
-    - Temporal UI: Workflow Execution Completed.
+    - Watch event history: Workflow Execution Completed.
     - Feature: Workflow (the decision is plain code)
 
 <sub>Optional: a real LLM via `LLM_MODEL` / `LLM_API_KEY` on the worker (plus `litellm` in requirements). Not needed.</sub>
