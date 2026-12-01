@@ -15,13 +15,27 @@ stateDiagram-v2
   DRAFTING --> PENDING_REVIEW: llm_call, create_pdf, save_case
   PENDING_REVIEW --> DRAFTING: rewrite
   PENDING_REVIEW --> INVESTIGATING: widen / lens (run_tool)
-  PENDING_REVIEW --> CONTAINING: approve
   PENDING_REVIEW --> REJECTED: reject
   PENDING_REVIEW --> ESCALATED: timer fired, or 4 drafts
-  CONTAINING --> FILING: isolate host, disable user
-  FILING --> FILED: submit_to_soar
-  FILING --> ROLLED_BACK: ticket rejected, undo containment
+  PENDING_REVIEW --> Saga: approve
+  state "Saga (compensation)" as Saga {
+    state "isolate host (CONTAINING)" as isolate
+    state "disable user (CONTAINING)" as disable
+    state "file ticket, submit_to_soar (FILING)" as file
+    state "undo disable user (ROLLING_BACK)" as undo_disable
+    state "undo isolate host (ROLLING_BACK)" as undo_isolate
+    [*] --> isolate
+    isolate --> disable
+    disable --> file
+    file --> undo_disable: ticket rejected
+    undo_disable --> undo_isolate: newest first
+  }
+  Saga --> FILED: ticket filed
+  Saga --> ROLLED_BACK: containment undone
 ```
+
+*The boxed section is the saga: each containment step that succeeds registers an undo, and if
+the ticket is rejected the undos run newest-first before the case ends `ROLLED_BACK`.*
 
 ### Finishing stages
 
