@@ -14,12 +14,11 @@ theme:
 
 nav:
   - Introduction: index.md
-  - Guarantees: guarantees.md
-  - Architecture: architecture.md
-  - The workflow: workflow.md
+  - Workflow: workflow.md
   - Activities: activities.md
-  - Signals, Updates, Queries, Timers: messages.md
-  - Scenarios (demo script): scenarios.md
+  - Signals: messages.md
+  - Architecture: architecture.md
+  - Scenarios: scenarios.md
   - Run it: run.md
   - Roadmap: roadmap.md
 

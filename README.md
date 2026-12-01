@@ -1,8 +1,9 @@
 # temporal-soc-basics
 
-A security alert becomes a **case**, and every case ends in exactly one outcome — closed,
-escalated, rejected, or containment plus **one** SOAR ticket — whatever breaks on the way.
-A Temporal workflow:
+A SOC's core business process is alert handling: triage, investigation, response. This app models
+that process as one Temporal workflow. Each security alert is the input that starts one run of it,
+and that run is a **case**. Every case ends in exactly one outcome (closed, escalated, rejected, or
+containment plus **one** SOAR ticket), whatever breaks along the way. One run of the workflow:
 
 1. fetches the alert from Splunk (flaky on purpose; a malformed alert fails fast, non-retryable)
 2. triages it with AI (false positives close themselves)

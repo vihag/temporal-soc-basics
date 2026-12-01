@@ -11,17 +11,18 @@
 The decision carries `decision`, `additional_prompt` (feedback, window, MITRE id or reason) and
 `analyst` (for the audit trail).
 
-## Signal vs Update
+## Signal and Update
 
-The human-in-the-loop pattern comes from Temporal's durable-AI tutorial:
+The analyst's decision can reach the waiting workflow in two ways, and the app offers both so you
+can compare them. The human-in-the-loop pattern itself comes from Temporal's durable-AI tutorial:
 [module_one_03_human_in_the_loop](https://github.com/temporalio/edu-ai-workshop-foundations/tree/main/demos/module_one_03_human_in_the_loop)
 ([walkthrough](https://learn.temporal.io/tutorials/ai/building-durable-ai-applications/human-in-the-loop/)).
-It sends the analyst's decision as a Signal and loops on `wait_condition`.
 
-**Why a Signal for the MVP.** It needs the fewest constructs: the Signal is fire-and-forget and
-just stores the decision; the run loop acts on it; the console sees the result through the
-`get_status` Query it already polls. Nothing in the UI needs a synchronous answer, and the
-console disables the buttons unless a draft is waiting, which covers the obvious bad input.
+**The Signal** is fire-and-forget. The console's main buttons (Approve, Reject, Rewrite, Widen,
+Lens) send it. The handler only stores the decision; the run loop wakes up from its
+`wait_condition` and acts on it, and the console sees the outcome through the `get_status` Query it
+already polls. It is the simplest option: the fewest constructs, and nothing in the UI has to wait
+for an answer.
 
 ```python
 @workflow.signal
@@ -29,8 +30,11 @@ async def user_decision_signal(self, decision_data: UserDecisionSignal) -> None:
     self._user_decision = decision_data  # just store it; the run loop acts on it
 ```
 
-**The Update, now implemented.** Same decision, but the caller waits for an answer, and a
-validator can refuse it *before* it is accepted. A refused Update is never written to history.
+**The Update** carries the same decision, but the caller waits for an answer, and a validator can
+refuse the request *before* it is accepted. A refused Update is never written to the event history.
+The console's **Approve (Update)** button sends it, and is deliberately always enabled: press it while
+the case is still `INVESTIGATING` and you get "Rejected by validator: Case is INVESTIGATING…" straight
+back.
 
 ```python
 @workflow.update
@@ -51,15 +55,12 @@ def validate_decide(self, decision_data: UserDecisionSignal) -> None:
         raise ValueError(f"Draft limit ({MAX_DRAFTS}) reached: approve or reject")
 ```
 
-In the console, **Approve (Update)** is always enabled on purpose: press it during
-`INVESTIGATING` and you get "Rejected by validator: Case is INVESTIGATING…" straight back.
-
 | | Signal | Update |
 |---|---|---|
-| Caller gets | nothing (fire-and-forget) | a result, or the validator's error |
-| Bad input | recorded in history, the workflow must cope | refused before it reaches history |
-| Needs a worker to be up | no (delivered later) | yes (the validator runs in the worker) |
-| Prefer it when | the sender doesn't wait (alerts, webhooks, "FYI" events) | a person or API needs a synchronous, validated reply ("did my approval land?") |
+| The caller gets | nothing (fire-and-forget) | a result, or the validator's error |
+| Bad input | recorded in history; the workflow has to cope with it | refused before it reaches history |
+| Needs a worker to be running | no: it is delivered when a worker returns | yes: the validator runs in the worker |
+| Use it when | the sender doesn't need to wait: alerts, webhooks, notifications | a person or an API needs a synchronous, validated reply, such as "did my approval land?" |
 
 ![Update in the console](img/update-rejected.png)
 
@@ -67,10 +68,8 @@ In the console, **Approve (Update)** is always enabled on purpose: press it duri
 
 ## Timers live on the server
 
-!!! tip "Why it matters"
-    The review deadline is a business SLA. The Timer is kept by the Temporal server, so the case
-    escalates on time even if workers crash, are mid-deploy or scaled to zero. A `sleep()` or a
-    cron in your process dies with it, and the case silently sits unreviewed.
+The review deadline is a Temporal Timer kept by the server, so it fires on time even when no worker
+is running. See [why that matters](workflow.md#the-review-deadline-is-a-server-side-timer).
 
 ## Search attributes
 

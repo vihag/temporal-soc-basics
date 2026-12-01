@@ -78,6 +78,20 @@ while continue_user_input_loop:
     # APPROVE ends the loop; REWRITE adds feedback; WIDEN / LENS run a tool and redraft
 ```
 
+### The review deadline is a server-side Timer
+
+The `timeout` on `wait_condition` is a Temporal **Timer**. It is kept by the Temporal server, not by
+the worker: you can see Timer Started, then Timer Canceled (a decision arrived) or Timer Fired (nobody
+decided) in the event history.
+
+!!! tip "Why it matters"
+    The review deadline is a business SLA. Because the Timer lives on the server, the case escalates
+    on time even if every worker has crashed, is in the middle of a deploy, or has been scaled to
+    zero. A `sleep()` or a cron job inside your own process would die with that process, and the
+    case would silently sit unreviewed.
+
+![Escalation guide](img/guide-escalation.png)
+
 **5. Contain, then file exactly one ticket — a saga.** If filing fails for good, undo the
 containment steps that succeeded, newest first.
 

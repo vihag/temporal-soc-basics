@@ -31,3 +31,12 @@ flowchart LR
 
 Everything runs with `docker compose up --build`: one compose file, one Dockerfile for all
 Python services, the official `temporalio/temporal` image for the dev server.
+
+## Why the app has its own Postgres
+
+Temporal's storage (here, the dev server's built-in store) holds *execution state*: event
+histories, timers and task queues. It is not the application's database, and it isn't meant to be
+queried like one. The SOC app keeps its own system of record, the cases and their outcomes, in
+Postgres, written by the idempotent `save_case` activity. Keeping the two apart is the normal
+pattern: the app's data can be queried, reported on and migrated without touching Temporal's
+internals.
