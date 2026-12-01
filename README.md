@@ -25,11 +25,34 @@ compose. You need Docker and nothing else.
 docker compose up --build
 ```
 
-Console: http://localhost:8080 · Temporal UI: http://localhost:8233.
-Port busy? `TEMPORAL_PORT=17233 UI_PORT=18233 CONSOLE_PORT=18080 docker compose up --build`.
-Upgrading from an older checkout? `docker compose down -v` first.
+- Open the console at http://localhost:8080.
+- Open the Temporal UI at http://localhost:8233.
+- If a port is busy, remap the ports.
+    - Run `TEMPORAL_PORT=17233 UI_PORT=18233 CONSOLE_PORT=18080 docker compose up --build`.
+- If you have an older checkout, run `docker compose down -v` first.
 
-Click a scenario (bottom left) to start it; the **Guide** link under it explains each step. See [DEMO.md](DEMO.md).
+## Run the demo
+
+- The five scenario cards are at the bottom left of the console.
+- Clicking a card starts a case straight away.
+- The **Guide ›** link on each card explains every step.
+    - It says what to click.
+    - It says what you will see in the console.
+    - It names the events to look for in the Temporal UI.
+- [DEMO.md](DEMO.md) has the same steps for reading offline.
+
+The opening of Critical run 1 looks like this:
+
+1. **Start the case.**
+    - Click
+        - Click the Critical card.
+    - You'll see (console)
+        - The stage goes from NEW to TRIAGED.
+        - Severity is high.
+        - The stage then changes to INVESTIGATING.
+    - In Temporal UI look for
+        - Upsert Workflow Search Attributes. Severity is set to high.
+    - Temporal construct: Workflow and search attribute
 
 <sub>Optional: a real LLM via `LLM_MODEL` / `LLM_API_KEY` on the worker (plus `litellm` in requirements). Not needed.</sub>
 

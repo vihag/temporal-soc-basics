@@ -81,11 +81,13 @@ details { margin-bottom: 6px; } summary { cursor: pointer; font-weight: 600; }
 .close { position: absolute; right: 10px; top: 8px; border: 0; font-size: 22px; background: none; }
 .aha { background: var(--amber-tint); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
 .stepper { list-style: none; margin: 0 0 12px; padding: 0; counter-reset: s; }
-.stepper li { position: relative; padding: 0 0 14px 40px; border-left: 2px solid var(--line); margin-left: 13px; counter-increment: s; }
-.stepper li::before { content: counter(s); position: absolute; left: -14px; top: 0; width: 26px; height: 26px; border-radius: 50%;
+.stepper > li { position: relative; padding: 0 0 14px 40px; border-left: 2px solid var(--line); margin-left: 13px; counter-increment: s; }
+.stepper > li::before { content: counter(s); position: absolute; left: -14px; top: 0; width: 26px; height: 26px; border-radius: 50%;
                       background: var(--brown); color: #fff; text-align: center; line-height: 26px; font-weight: 700; font-size: 13px; }
 .stepper .g { font-size: 11px; background: var(--green-tint); color: var(--green); padding: 1px 6px; border-radius: 8px; margin-left: 6px; }
-.stepper p { margin: 3px 0; } .lookfor { font-size: 13px; color: var(--soft); }
+.stepper p { margin: 3px 0; }
+.parts { margin: 4px 0 0; padding-left: 18px; font-size: 13px; } .parts > li { margin-bottom: 4px; }
+.parts ul, .aha ul { margin: 2px 0 0; padding-left: 18px; color: var(--soft); } .lookfor { font-size: 13px; color: var(--soft); }
 #update-result { border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; background: var(--green-tint); border: 1px solid #bcd3c6; }
 #update-result.err { background: var(--terracotta-tint); border-color: #e3bdb6; }
 .construct { display: inline-block; font-size: 11px; background: var(--green-tint); color: var(--green);
