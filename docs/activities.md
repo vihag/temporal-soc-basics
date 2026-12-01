@@ -20,6 +20,20 @@ Everything that touches the outside world. The workflow passes every activity th
 | `undo_containment` | Compensation for `contain`: release the host / re-enable the user. |
 | `submit_to_soar` | Files the incident ticket with the final report and PDF. |
 
+!!! note "Declared vs coded"
+    Whether to retry is **declared**, not coded. The `RetryPolicy` and the error type an activity
+    raises (`non_retryable=True` for bad input or a 4xx answer) tell Temporal what to do; there is
+    no retry loop anywhere in our code. The workflow code only decides the **business response**
+    once retrying is over for good.
+
+    | Decision | Where it lives | Example |
+    |---|---|---|
+    | Should this failure be retried? | Declared: `RetryPolicy` + non-retryable error types | Splunk outage: retry. Malformed alert or rejected ticket: don't. |
+    | What does a permanent failure mean for the case? | Coded: `except ActivityError` in `workflow.py` | Malformed alert: close the case as `INVALID`. Rejected ticket: undo containment, end as `ROLLED_BACK`. |
+
+    Without the `except`, a permanent failure would fail the whole workflow (shown red in the
+    Temporal UI) instead of ending in a clean case outcome that is saved, audited and searchable.
+
 ## What each activity guarantees, and what it means for a case
 
 Every activity runs under the same retry policy, but each one protects something different in the

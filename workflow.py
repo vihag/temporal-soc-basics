@@ -104,6 +104,10 @@ class CaseWorkflow:
         # 1. Gather facts. Flaky Splunk -> retried. A malformed alert -> non-retryable, fail fast.
         try:
             alert = await workflow.execute_activity(fetch_alert, input.alert_id, **QUICK)
+        # Whether to retry is DECLARED, not coded: RETRY plus the activity's non_retryable error.
+        # Outages are retried for us; we only get here once retrying is over (bad input).
+        # This except decides the BUSINESS response: close the case as INVALID, cleanly,
+        # instead of letting the workflow fail red.
         except ActivityError as err:
             return await self._finish("INVALID", str(err.cause))
         triage = await workflow.execute_activity(ai_triage, alert, **QUICK)
@@ -201,6 +205,9 @@ class CaseWorkflow:
             self.case.ticket_id = await workflow.execute_activity(
                 submit_to_soar, args=[f"{wf_id}-soar", self.case.report, self.case.pdf], **QUICK
             )
+        # Same split: retrying is declared (RETRY; a 4xx from SOAR is non_retryable).
+        # Once filing has failed for good, the business response is ours: compensate.
+        # Undo the containment and end as ROLLED_BACK instead of failing the workflow.
         except ActivityError as err:
             for step in reversed(undo):
                 await workflow.execute_activity(undo_containment, step, **QUICK)
